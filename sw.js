@@ -1,4 +1,4 @@
-const SHELL_CACHE = 'dans-library-shell-v6';
+const SHELL_CACHE = 'dans-library-shell-v7';
 const MEDIA_CACHE = 'dans-library-media-v1';
 
 const SHELL_ASSETS = [
@@ -69,7 +69,8 @@ function isMediaOrFontOrigin(url) {
     url.hostname.includes('books.google.') ||
     url.hostname.includes('fonts.googleapis.com') ||
     url.hostname.includes('fonts.gstatic.com') ||
-    url.hostname === 'unpkg.com'
+    url.hostname === 'cdn.jsdelivr.net' ||
+    url.hostname === 'esm.sh'
   );
 }
 

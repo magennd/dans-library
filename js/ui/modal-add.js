@@ -6,10 +6,13 @@ import {
   searchBooksByTitle,
 } from '../metadata.js';
 import {
+  extractScannedIsbn,
   getSavedCameraId,
   isScannerRunning,
   listVideoDevices,
+  playScanBeep,
   saveCameraId,
+  scanImageFile,
   startScanner,
   stopScanner,
 } from '../scanner.js';
@@ -24,6 +27,8 @@ import { escHtml, normalizeIsbn } from '../utils.js';
 import { attachCoverErrorHandlers, renderCover } from './cover.js';
 import { iconChevronLeft, iconClose, iconSearch } from './icons.js';
 
+let scanDetectedTimer = null;
+
 let modalState = {
   open: false,
   tab: 'manual', // 'scan' | 'search' | 'manual' | 'import'
@@ -34,6 +39,8 @@ let modalState = {
     error: '',
     result: null,
     cameraStatus: 'Camera stopped',
+    cameraTone: 'idle',
+    baseCameraStatus: 'Camera stopped',
     devices: [],
     selectedDeviceId: getSavedCameraId(),
   },
@@ -53,6 +60,8 @@ export function isModalOpen() {
 }
 
 export function closeModal() {
+  clearTimeout(scanDetectedTimer);
+  scanDetectedTimer = null;
   stopScanner();
   modalState.open = false;
   modalState.prefill = null;
@@ -61,6 +70,8 @@ export function closeModal() {
 }
 
 export function openAddModal(initialTab = 'manual', options = {}) {
+  clearTimeout(scanDetectedTimer);
+  scanDetectedTimer = null;
   modalState = {
     open: true,
     tab: initialTab,
@@ -71,6 +82,8 @@ export function openAddModal(initialTab = 'manual', options = {}) {
       error: '',
       result: null,
       cameraStatus: 'Camera stopped',
+      cameraTone: 'idle',
+      baseCameraStatus: 'Camera stopped',
       devices: modalState.scan.devices || [],
       selectedDeviceId: getSavedCameraId(),
     },
@@ -193,41 +206,98 @@ function renderCameraOptions(selectEl, devices, selectedId) {
   `;
 }
 
+function updateScannerStatusUi(text, tone = 'idle') {
+  modalState.scan.cameraStatus = text;
+  modalState.scan.cameraTone = tone;
+  if (tone === 'scanning') {
+    modalState.scan.baseCameraStatus = text;
+  }
+
+  const pill = document.getElementById('scanner-status-pill');
+  if (pill) {
+    pill.textContent = text;
+    pill.className = `scanner-status-pill mono${
+      tone && tone !== 'idle' ? ` scanner-status-pill--${tone}` : ''
+    }`;
+  }
+
+  const vf = document.getElementById('scanner-viewfinder');
+  if (vf) {
+    vf.classList.toggle('is-scanning', tone === 'scanning' || tone === 'detected');
+    if (tone !== 'detected') {
+      vf.classList.remove('is-detected');
+    }
+  }
+}
+
+function handleDetectedCode(rawCode) {
+  const cleaned = extractScannedIsbn(rawCode) || normalizeIsbn(rawCode);
+  if (!cleaned) return;
+
+  playScanBeep();
+  try {
+    navigator.vibrate?.(60);
+  } catch {
+    // Ignore unsupported vibration
+  }
+
+  const vf = document.getElementById('scanner-viewfinder');
+  if (vf) {
+    vf.classList.add('is-detected');
+  }
+
+  clearTimeout(scanDetectedTimer);
+  updateScannerStatusUi(`Detected ISBN ${cleaned}`, 'detected');
+  scanDetectedTimer = setTimeout(() => {
+    const curVf = document.getElementById('scanner-viewfinder');
+    if (curVf) curVf.classList.remove('is-detected');
+    if (isScannerRunning() && modalState.open && modalState.tab === 'scan') {
+      updateScannerStatusUi(modalState.scan.baseCameraStatus || 'Scanning…', 'scanning');
+    } else if (modalState.open && modalState.tab === 'scan' && modalState.scan.cameraTone === 'detected') {
+      updateScannerStatusUi('Camera stopped', 'idle');
+    }
+  }, 1600);
+
+  const input = document.getElementById('scan-isbn-input');
+  if (input) input.value = cleaned;
+
+  runIsbnLookup(cleaned);
+  document.getElementById('scan-result-area')?.scrollIntoView({
+    behavior: 'smooth',
+    block: 'nearest',
+  });
+}
+
 async function beginCameraScan() {
   const videoEl = document.getElementById('scanner-video');
-  const qrContainerEl = document.getElementById('html5qr-region');
-  const statusEl = document.getElementById('scanner-status-pill');
   const toggleBtn = document.getElementById('scanner-toggle-btn');
 
-  if (!videoEl && !qrContainerEl) return;
+  if (!videoEl) return;
 
-  const setStatus = (text) => {
-    modalState.scan.cameraStatus = text;
-    if (statusEl) statusEl.textContent = text;
-  };
-
+  clearTimeout(scanDetectedTimer);
+  scanDetectedTimer = null;
   if (toggleBtn) toggleBtn.textContent = 'Stop Camera';
 
   try {
     await startScanner({
       videoEl,
-      qrContainerEl,
       deviceId: modalState.scan.selectedDeviceId,
-      onStatus: setStatus,
+      onStatus: (text, tone = 'idle') => updateScannerStatusUi(text, tone),
       onDevicesUpdated: (devices) => {
         modalState.scan.devices = devices;
         const sel = document.getElementById('scanner-camera-select');
         if (sel) renderCameraOptions(sel, devices, modalState.scan.selectedDeviceId);
       },
+      onActiveChange: (active) => {
+        const curBtn = document.getElementById('scanner-toggle-btn');
+        if (curBtn) curBtn.textContent = active ? 'Stop Camera' : 'Start Camera';
+      },
       onScan: (code) => {
-        const cleaned = normalizeIsbn(code);
-        const input = document.getElementById('scan-isbn-input');
-        if (input) input.value = cleaned;
-        runIsbnLookup(cleaned);
+        handleDetectedCode(code);
       },
     });
   } catch (err) {
-    setStatus(err?.message || 'Camera failed to start');
+    updateScannerStatusUi(err?.message || 'Camera failed to start', 'error');
     if (toggleBtn) toggleBtn.textContent = 'Start Camera';
   }
 }
@@ -400,16 +470,19 @@ function renderAddTabs() {
 
 function renderScanBody() {
   const running = isScannerRunning();
+  const tone = modalState.scan.cameraTone;
+  const pillToneClass =
+    tone && tone !== 'idle' ? ` scanner-status-pill--${escHtml(tone)}` : '';
   return `
     <div class="modal-body">
-      <div class="scanner-viewfinder">
+      <div class="scanner-viewfinder${running ? ' is-scanning' : ''}" id="scanner-viewfinder">
         <video id="scanner-video" playsinline muted autoplay></video>
-        <div id="html5qr-region" hidden></div>
+        <div class="scanner-laser" aria-hidden="true"></div>
         <span class="scanner-corner scanner-corner--tl" aria-hidden="true"></span>
         <span class="scanner-corner scanner-corner--tr" aria-hidden="true"></span>
         <span class="scanner-corner scanner-corner--bl" aria-hidden="true"></span>
         <span class="scanner-corner scanner-corner--br" aria-hidden="true"></span>
-        <span class="scanner-status-pill mono" id="scanner-status-pill">
+        <span class="scanner-status-pill mono${pillToneClass}" id="scanner-status-pill">
           ${escHtml(modalState.scan.cameraStatus)}
         </span>
       </div>
@@ -418,7 +491,11 @@ function renderScanBody() {
         <button type="button" class="btn btn-primary btn-sm" id="scanner-toggle-btn">
           ${running ? 'Stop Camera' : 'Start Camera'}
         </button>
-        <select id="scanner-camera-select" class="select-control" aria-label="Select camera device" style="flex:1;min-width:0;">
+        <button type="button" class="btn btn-secondary btn-sm" id="scanner-photo-btn">
+          Scan Photo
+        </button>
+        <input type="file" id="scanner-photo-input" accept="image/*" capture="environment" hidden>
+        <select id="scanner-camera-select" class="select-control" aria-label="Select camera device" style="flex:1;min-width:140px;">
           <option value="">Auto (Default Camera)</option>
         </select>
       </div>
@@ -722,8 +799,11 @@ export function renderModal() {
     btn.addEventListener('click', () => {
       const nextTab = btn.dataset.modalTab;
       if (modalState.tab === 'scan' && nextTab !== 'scan') {
+        clearTimeout(scanDetectedTimer);
+        scanDetectedTimer = null;
         stopScanner();
         modalState.scan.cameraStatus = 'Camera stopped';
+        modalState.scan.cameraTone = 'idle';
       }
       modalState.tab = nextTab;
       renderModal();
@@ -753,14 +833,52 @@ export function renderModal() {
 
     mount.querySelector('#scanner-toggle-btn')?.addEventListener('click', async () => {
       if (isScannerRunning()) {
+        clearTimeout(scanDetectedTimer);
+        scanDetectedTimer = null;
         await stopScanner();
-        modalState.scan.cameraStatus = 'Camera stopped';
-        const pill = document.getElementById('scanner-status-pill');
+        updateScannerStatusUi('Camera stopped', 'idle');
         const btn = document.getElementById('scanner-toggle-btn');
-        if (pill) pill.textContent = 'Camera stopped';
         if (btn) btn.textContent = 'Start Camera';
       } else {
         await beginCameraScan();
+      }
+    });
+
+    const photoInput = mount.querySelector('#scanner-photo-input');
+    mount.querySelector('#scanner-photo-btn')?.addEventListener('click', () => {
+      photoInput?.click();
+    });
+    photoInput?.addEventListener('change', async () => {
+      const file = photoInput.files?.[0];
+      photoInput.value = '';
+      if (!file) return;
+
+      const prevText = modalState.scan.cameraStatus;
+      const prevTone = modalState.scan.cameraTone;
+      updateScannerStatusUi('Scanning photo…', 'loading');
+
+      try {
+        const code = await scanImageFile(file);
+        if (code) {
+          handleDetectedCode(code);
+          return;
+        }
+        updateScannerStatusUi('No barcode found in photo — try closer & sharper', 'error');
+        modalState.scan.loading = false;
+        modalState.scan.result = null;
+        modalState.scan.error =
+          'No barcode detected in that photo. Ensure the barcode is sharp, well-lit, and fills most of the frame.';
+        updateScanResultArea();
+      } catch (err) {
+        updateScannerStatusUi(err?.message || 'Could not scan photo', 'error');
+        modalState.scan.loading = false;
+        modalState.scan.result = null;
+        modalState.scan.error = err?.message || 'Failed to read barcode from photo.';
+        updateScanResultArea();
+      } finally {
+        if (!isScannerRunning() && modalState.scan.cameraTone === 'loading') {
+          updateScannerStatusUi(prevText || 'Camera stopped', prevTone || 'idle');
+        }
       }
     });
 

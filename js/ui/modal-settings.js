@@ -10,7 +10,7 @@ import {
   testTursoConnection,
   unlockAndSync,
 } from '../sync.js';
-import { escHtml, todayISO } from '../utils.js';
+import { APP_VERSION, escHtml, todayISO } from '../utils.js';
 import { iconClose, iconCloud, iconLock } from './icons.js';
 
 let settingsUi = {
@@ -73,6 +73,7 @@ async function exportJsonBackup() {
   const { books, tags, bookTags } = await db.loadAll();
   const payload = {
     app: "Dan's Library",
+    app_version: APP_VERSION,
     version: 1,
     exported_at: new Date().toISOString(),
     books,
@@ -341,7 +342,10 @@ export function renderSettingsModal() {
           </div>
         </div>
 
-        <div class="modal-footer">
+        <div class="modal-footer" style="justify-content:space-between;align-items:center;">
+          <span class="mono" style="font-size:12px;color:var(--text-muted);" id="settings-app-version">
+            Dan's Library · v${escHtml(APP_VERSION)}
+          </span>
           <button type="button" class="btn btn-ghost" id="settings-done-btn">Close</button>
         </div>
       </div>
