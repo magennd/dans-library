@@ -5,6 +5,9 @@
 }
 
 html {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
   background-color: var(--bg-canvas);
   color: var(--text-primary);
   font-size: 16px;
@@ -13,6 +16,9 @@ html {
 
 body {
   margin: 0;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
   min-height: 100dvh;
   background-color: var(--bg-canvas);
   color: var(--text-primary);
@@ -245,6 +251,14 @@ textarea:focus {
 
 ::-webkit-scrollbar-thumb:hover {
   background: var(--border-strong);
+}
+
+@media (max-width: 899px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px; /* Prevent iOS Safari focus zoom */
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

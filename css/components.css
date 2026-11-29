@@ -151,12 +151,29 @@
 
 .search-input {
   width: 100%;
+  min-width: 0;
   padding: 8px 62px 8px 34px;
   background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   color: var(--text-primary);
   font-size: 0.875rem;
+}
+
+@media (max-width: 899px) {
+  .search-input {
+    font-size: 16px;
+    padding: 8px 34px 8px 34px;
+  }
+
+  .search-clear-btn {
+    right: 6px;
+  }
+
+  .mobile-status-bar {
+    max-width: 100%;
+    padding: 0 12px 10px;
+  }
 }
 
 .search-input::-webkit-search-cancel-button {
@@ -295,7 +312,12 @@
 
 @media (max-width: 899px) {
   .paint-bar-inner {
-    padding: 10px 14px;
+    padding: 10px 12px;
+  }
+
+  .pocket-banner {
+    flex-wrap: wrap;
+    gap: 10px;
   }
 }
 
@@ -371,6 +393,8 @@
 .reading-strip {
   display: flex;
   gap: 12px;
+  max-width: 100%;
+  min-width: 0;
   overflow-x: auto;
   padding-bottom: 4px;
   scroll-snap-type: x proximity;
@@ -392,7 +416,8 @@
 
 @media (max-width: 480px) {
   .reading-card {
-    flex: 0 0 88vw;
+    flex: 0 0 calc(100vw - 36px);
+    max-width: 340px;
   }
 }
 
@@ -586,6 +611,7 @@
 }
 
 .book-card {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   background-color: var(--bg-surface);
@@ -841,6 +867,7 @@
 
 /* ==================== DENSE TABLE VIEW ==================== */
 .book-table-wrap {
+  max-width: 100%;
   background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
