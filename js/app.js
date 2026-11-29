@@ -119,7 +119,9 @@ function wireControls() {
   document.getElementById('top-settings-btn')?.addEventListener('click', openSettingsModal);
 
   document.getElementById('add-scan-btn')?.addEventListener('click', () => openAddModal('manual'));
-  document.getElementById('mobile-scan-btn')?.addEventListener('click', () => openAddModal('scan'));
+  document.getElementById('mobile-scan-btn')?.addEventListener('click', () =>
+    openAddModal('scan', { autoStartCamera: true })
+  );
   document.getElementById('mobile-add-btn')?.addEventListener('click', () => openAddModal('manual'));
 
   // Close quick-tag popover on outside click

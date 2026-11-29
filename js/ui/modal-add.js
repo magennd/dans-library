@@ -1,12 +1,51 @@
-import { fetchEditionCover } from '../metadata.js';
-import { createBook, state, updateBook } from '../state.js';
-import { escHtml } from '../utils.js';
-import { iconClose } from './icons.js';
+import {
+  fetchEditionCover,
+  fetchWorkEditions,
+  isValidIsbn,
+  lookupBookByIsbn,
+  searchBooksByTitle,
+} from '../metadata.js';
+import {
+  getSavedCameraId,
+  isScannerRunning,
+  listVideoDevices,
+  saveCameraId,
+  startScanner,
+  stopScanner,
+} from '../scanner.js';
+import {
+  createBook,
+  setBookStatus,
+  setSelectedBook,
+  state,
+  updateBook,
+} from '../state.js';
+import { escHtml, normalizeIsbn } from '../utils.js';
+import { attachCoverErrorHandlers, renderCover } from './cover.js';
+import { iconChevronLeft, iconClose, iconSearch } from './icons.js';
 
 let modalState = {
   open: false,
-  kind: 'add', // 'add' | 'settings'
   tab: 'manual', // 'scan' | 'search' | 'manual' | 'import'
+  prefill: null,
+  scan: {
+    isbn: '',
+    loading: false,
+    error: '',
+    result: null,
+    cameraStatus: 'Camera stopped',
+    devices: [],
+    selectedDeviceId: getSavedCameraId(),
+  },
+  search: {
+    query: '',
+    loading: false,
+    works: [],
+    selectedWork: null,
+    editionsLoading: false,
+    editions: [],
+    error: '',
+  },
 };
 
 export function isModalOpen() {
@@ -14,21 +53,323 @@ export function isModalOpen() {
 }
 
 export function closeModal() {
+  stopScanner();
   modalState.open = false;
+  modalState.prefill = null;
   const mount = document.getElementById('modal-mount');
   if (mount) mount.innerHTML = '';
 }
 
-export function openAddModal(initialTab = 'manual') {
+export function openAddModal(initialTab = 'manual', options = {}) {
   modalState = {
     open: true,
-    kind: 'add',
     tab: initialTab,
+    prefill: null,
+    scan: {
+      isbn: '',
+      loading: false,
+      error: '',
+      result: null,
+      cameraStatus: 'Camera stopped',
+      devices: modalState.scan.devices || [],
+      selectedDeviceId: getSavedCameraId(),
+    },
+    search: {
+      query: '',
+      loading: false,
+      works: [],
+      selectedWork: null,
+      editionsLoading: false,
+      editions: [],
+      error: '',
+    },
   };
   renderModal();
+
   if (initialTab === 'manual') {
     document.getElementById('add-title')?.focus();
+  } else if (initialTab === 'search') {
+    document.getElementById('title-search-input')?.focus();
+  } else if (initialTab === 'scan') {
+    refreshCameraDeviceList();
+    if (options.autoStartCamera) {
+      beginCameraScan();
+    } else {
+      document.getElementById('scan-isbn-input')?.focus();
+    }
   }
+}
+
+function findLocalByIsbn(rawIsbn) {
+  const norm = normalizeIsbn(rawIsbn);
+  if (!norm) return [];
+  const matches = [];
+  for (const book of state.books.values()) {
+    if (book.isbn && normalizeIsbn(book.isbn) === norm) {
+      matches.push(book);
+    }
+  }
+  return matches;
+}
+
+function findLocalByTitle(query) {
+  const q = String(query ?? '').trim().toLowerCase();
+  if (q.length < 3) return [];
+  const matches = [];
+  for (const book of state.books.values()) {
+    if (book.title.toLowerCase() === q) {
+      matches.push(book);
+    }
+  }
+  return matches.slice(0, 2);
+}
+
+function renderInlinePocketCheck(matches) {
+  if (!matches || matches.length === 0) return '';
+  return `
+    <div class="pocket-check-stack">
+      ${matches
+        .map((book) => {
+          const isWishlist = book.status === 'wishlist';
+          const detailParts = isWishlist
+            ? [
+                'ON READING LIST',
+                book.recommended_by ? `Recommended by ${book.recommended_by}` : '',
+              ].filter(Boolean)
+            : [
+                'IN LIBRARY',
+                book.shelf_location || 'Shelf unset',
+                book.edition_year ? `${book.edition_year} ed.` : '',
+              ].filter(Boolean);
+
+          return `
+            <div class="pocket-banner ${isWishlist ? 'pocket-banner--wishlist' : 'pocket-banner--owned'}">
+              <div class="pocket-banner-main">
+                ${renderCover(book, 'xs')}
+                <div style="min-width:0;">
+                  <div class="pocket-banner-kicker">${escHtml(detailParts.join(' · '))}</div>
+                  <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                    ${escHtml(book.title)}
+                  </div>
+                </div>
+              </div>
+              <div style="display:flex;gap:6px;flex-shrink:0;">
+                ${
+                  isWishlist
+                    ? `<button type="button" class="btn btn-primary btn-sm" data-modal-mark-owned="${escHtml(book.id)}">Mark Owned</button>`
+                    : `<button type="button" class="btn btn-secondary btn-sm" data-modal-open-book="${escHtml(book.id)}">Open</button>`
+                }
+              </div>
+            </div>
+          `;
+        })
+        .join('')}
+    </div>
+  `;
+}
+
+async function refreshCameraDeviceList() {
+  const devices = await listVideoDevices();
+  modalState.scan.devices = devices;
+  const sel = document.getElementById('scanner-camera-select');
+  if (sel) {
+    renderCameraOptions(sel, devices, modalState.scan.selectedDeviceId);
+  }
+}
+
+function renderCameraOptions(selectEl, devices, selectedId) {
+  if (!devices || devices.length === 0) {
+    selectEl.innerHTML = '<option value="">Default Rear / Primary Camera</option>';
+    return;
+  }
+  selectEl.innerHTML = `
+    <option value="">Auto (Default Camera)</option>
+    ${devices
+      .map(
+        (d) =>
+          `<option value="${escHtml(d.deviceId)}" ${d.deviceId === selectedId ? 'selected' : ''}>${escHtml(d.label)}</option>`
+      )
+      .join('')}
+  `;
+}
+
+async function beginCameraScan() {
+  const videoEl = document.getElementById('scanner-video');
+  const qrContainerEl = document.getElementById('html5qr-region');
+  const statusEl = document.getElementById('scanner-status-pill');
+  const toggleBtn = document.getElementById('scanner-toggle-btn');
+
+  if (!videoEl && !qrContainerEl) return;
+
+  const setStatus = (text) => {
+    modalState.scan.cameraStatus = text;
+    if (statusEl) statusEl.textContent = text;
+  };
+
+  if (toggleBtn) toggleBtn.textContent = 'Stop Camera';
+
+  try {
+    await startScanner({
+      videoEl,
+      qrContainerEl,
+      deviceId: modalState.scan.selectedDeviceId,
+      onStatus: setStatus,
+      onDevicesUpdated: (devices) => {
+        modalState.scan.devices = devices;
+        const sel = document.getElementById('scanner-camera-select');
+        if (sel) renderCameraOptions(sel, devices, modalState.scan.selectedDeviceId);
+      },
+      onScan: (code) => {
+        const cleaned = normalizeIsbn(code);
+        const input = document.getElementById('scan-isbn-input');
+        if (input) input.value = cleaned;
+        runIsbnLookup(cleaned);
+      },
+    });
+  } catch (err) {
+    setStatus(err?.message || 'Camera failed to start');
+    if (toggleBtn) toggleBtn.textContent = 'Start Camera';
+  }
+}
+
+async function runIsbnLookup(rawIsbn) {
+  const isbn = normalizeIsbn(rawIsbn);
+  if (!isbn) return;
+
+  modalState.scan.isbn = isbn;
+  modalState.scan.error = '';
+  modalState.scan.result = null;
+  modalState.scan.loading = true;
+  updateScanResultArea();
+
+  if (!isValidIsbn(isbn)) {
+    modalState.scan.loading = false;
+    modalState.scan.error = `"${isbn}" is not a valid 10- or 13-digit ISBN.`;
+    updateScanResultArea();
+    return;
+  }
+
+  try {
+    const found = await lookupBookByIsbn(isbn);
+    modalState.scan.loading = false;
+    if (!found) {
+      modalState.scan.error = `No match found on Open Library or Google Books for ISBN ${isbn}.`;
+    } else {
+      modalState.scan.result = found;
+    }
+  } catch {
+    modalState.scan.loading = false;
+    modalState.scan.error = 'Lookup failed. Check network connection or enter details manually.';
+  }
+  updateScanResultArea();
+}
+
+function renderScanResultHtml() {
+  const { isbn, loading, error, result } = modalState.scan;
+  const localMatches = isbn ? findLocalByIsbn(isbn) : [];
+  const pocketHtml = renderInlinePocketCheck(localMatches);
+
+  let apiHtml = '';
+  if (loading) {
+    apiHtml = `
+      <div class="slice-notice" style="padding:14px;">
+        <p style="color:var(--text-secondary);">Looking up ISBN <span class="mono">${escHtml(isbn)}</span> on Open Library &amp; Google Books…</p>
+      </div>
+    `;
+  } else if (error) {
+    apiHtml = `
+      <div class="settings-feedback settings-feedback--error" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+        <span>${escHtml(error)}</span>
+        <button type="button" class="btn btn-secondary btn-sm" id="scan-manual-fallback-btn">Enter Manually</button>
+      </div>
+    `;
+  } else if (result) {
+    apiHtml = `
+      <div class="scan-result-card">
+        ${renderCover(result, 'sm')}
+        <div style="min-width:0;flex:1;display:flex;flex-direction:column;gap:4px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <span style="font-weight:600;">${escHtml(result.title)}</span>
+            <span class="year-badge">${escHtml(result.source)}</span>
+          </div>
+          <div style="font-size:13px;color:var(--text-secondary);">
+            ${escHtml(result.author || 'Unknown author')}
+            ${result.edition_year ? ` · <span class="mono">${escHtml(result.edition_year)}</span>` : ''}
+            ${result.publisher ? ` · ${escHtml(result.publisher)}` : ''}
+          </div>
+          <div class="mono" style="font-size:11px;color:var(--text-muted);">ISBN ${escHtml(result.isbn || isbn)}</div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px;">
+            <button type="button" class="btn btn-primary btn-sm" id="scan-add-owned-btn">+ Add to Library</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="scan-add-wishlist-btn">+ Wishlist</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="scan-edit-prefill-btn">Edit Details</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  return `${pocketHtml}${apiHtml}`;
+}
+
+function updateScanResultArea() {
+  const area = document.getElementById('scan-result-area');
+  if (!area) return;
+  area.innerHTML = renderScanResultHtml();
+  attachCoverErrorHandlers(area);
+  bindPocketAndResultActions(area);
+}
+
+function bindPocketAndResultActions(root) {
+  root.querySelectorAll('[data-modal-mark-owned]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      await setBookStatus(btn.dataset.modalMarkOwned, 'unread');
+      if (document.getElementById('scan-result-area')) {
+        updateScanResultArea();
+      } else {
+        renderModal();
+      }
+    });
+  });
+
+  root.querySelectorAll('[data-modal-open-book]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.modalOpenBook;
+      closeModal();
+      setSelectedBook(id);
+    });
+  });
+
+  root.querySelector('#scan-manual-fallback-btn')?.addEventListener('click', () => {
+    modalState.prefill = { isbn: modalState.scan.isbn };
+    modalState.tab = 'manual';
+    stopScanner();
+    renderModal();
+  });
+
+  const saveScannedBook = async (status) => {
+    const r = modalState.scan.result;
+    if (!r) return;
+    await createBook({ ...r, status });
+    const input = document.getElementById('scan-isbn-input');
+    if (input) {
+      input.value = '';
+      input.focus();
+    }
+    updateScanResultArea();
+  };
+
+  root.querySelector('#scan-add-owned-btn')?.addEventListener('click', () =>
+    saveScannedBook('unread')
+  );
+  root.querySelector('#scan-add-wishlist-btn')?.addEventListener('click', () =>
+    saveScannedBook('wishlist')
+  );
+  root.querySelector('#scan-edit-prefill-btn')?.addEventListener('click', () => {
+    modalState.prefill = { ...modalState.scan.result };
+    modalState.tab = 'manual';
+    stopScanner();
+    renderModal();
+  });
 }
 
 function renderAddTabs() {
@@ -57,73 +398,196 @@ function renderAddTabs() {
   `;
 }
 
-function renderAddBody() {
-  if (modalState.tab === 'scan') {
-    return `
-      <div class="modal-body">
-        <div class="slice-notice">
-          <h3 class="font-display" style="font-size:1.1rem;">Barcode Scanner &amp; Pocket Check (Slice 3)</h3>
-          <p style="color:var(--text-secondary);">
-            Slice 3 wires the 1080p camera viewfinder (<span class="mono">BarcodeDetector</span> + <span class="mono">html5-qrcode</span> fallback), webcam selector, USB scanner <span class="mono">Enter</span> input, and automatic Open Library / Google Books lookup.
-          </p>
-          <div>
-            <button type="button" class="btn btn-secondary btn-sm" data-modal-tab="manual">
-              Switch to Manual / Wishlist Entry
-            </button>
-          </div>
-        </div>
+function renderScanBody() {
+  const running = isScannerRunning();
+  return `
+    <div class="modal-body">
+      <div class="scanner-viewfinder">
+        <video id="scanner-video" playsinline muted autoplay></video>
+        <div id="html5qr-region" hidden></div>
+        <span class="scanner-corner scanner-corner--tl" aria-hidden="true"></span>
+        <span class="scanner-corner scanner-corner--tr" aria-hidden="true"></span>
+        <span class="scanner-corner scanner-corner--bl" aria-hidden="true"></span>
+        <span class="scanner-corner scanner-corner--br" aria-hidden="true"></span>
+        <span class="scanner-status-pill mono" id="scanner-status-pill">
+          ${escHtml(modalState.scan.cameraStatus)}
+        </span>
       </div>
-    `;
-  }
 
-  if (modalState.tab === 'search') {
-    return `
-      <div class="modal-body">
-        <div class="slice-notice">
-          <h3 class="font-display" style="font-size:1.1rem;">Title Search &amp; Edition Picker (Slice 3)</h3>
-          <p style="color:var(--text-secondary);">
-            Slice 3 connects Open Library edition search and Google Books fallback so you can pick the exact <span class="mono">edition_year</span> and lock your physical cover image.
-          </p>
-          <div>
-            <button type="button" class="btn btn-secondary btn-sm" data-modal-tab="manual">
-              Switch to Manual / Wishlist Entry
-            </button>
-          </div>
-        </div>
+      <div class="scanner-toolbar">
+        <button type="button" class="btn btn-primary btn-sm" id="scanner-toggle-btn">
+          ${running ? 'Stop Camera' : 'Start Camera'}
+        </button>
+        <select id="scanner-camera-select" class="select-control" aria-label="Select camera device" style="flex:1;min-width:0;">
+          <option value="">Auto (Default Camera)</option>
+        </select>
       </div>
-    `;
-  }
 
-  if (modalState.tab === 'import') {
-    return `
-      <div class="modal-body">
-        <div class="slice-notice">
-          <h3 class="font-display" style="font-size:1.1rem;">Libib CSV &amp; JSON Backup Import (Slice 4)</h3>
-          <p style="color:var(--text-secondary);">
-            Slice 4 adds Libib CSV import (mapping <span class="mono">group</span> to pinned tags), native JSON export/restore, and the 1 req/sec metadata enrichment queue.
-          </p>
-          <div>
-            <button type="button" class="btn btn-secondary btn-sm" data-modal-tab="manual">
-              Switch to Manual / Wishlist Entry
-            </button>
-          </div>
-        </div>
+      <form id="scan-isbn-form" style="display:flex;gap:8px;">
+        <input
+          id="scan-isbn-input"
+          type="text"
+          class="mono"
+          value="${escHtml(modalState.scan.isbn)}"
+          placeholder="Scan barcode (USB or camera) or type ISBN + Enter…"
+          autocomplete="off"
+          style="flex:1;"
+        >
+        <button type="submit" class="btn btn-secondary btn-sm">Lookup</button>
+      </form>
+
+      <div id="scan-result-area" style="display:flex;flex-direction:column;gap:10px;">
+        ${renderScanResultHtml()}
+      </div>
+    </div>
+  `;
+}
+
+function renderSearchBody() {
+  const s = modalState.search;
+  const localMatches = s.query ? findLocalByTitle(s.query) : [];
+
+  let resultsHtml = '';
+  if (s.selectedWork) {
+    resultsHtml = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-ghost btn-sm" id="search-back-works-btn">
+          ${iconChevronLeft(14)}
+          <span>Back to Works</span>
+        </button>
+        <span style="font-size:13px;color:var(--text-secondary);">
+          Pick your exact physical edition for <strong>${escHtml(s.selectedWork.title)}</strong>
+        </span>
+      </div>
+
+      ${
+        s.editionsLoading
+          ? `<p style="color:var(--text-secondary);">Loading editions from Open Library &amp; Google Books…</p>`
+          : s.editions.length === 0
+            ? `
+              <div class="slice-notice" style="padding:14px;">
+                <p style="color:var(--text-secondary);">No individual editions listed. Use quick pre-fill to edit manually.</p>
+                <div>
+                  <button type="button" class="btn btn-secondary btn-sm" id="search-use-work-btn">Use Work Info</button>
+                </div>
+              </div>
+            `
+            : `
+              <div class="edition-picker-grid">
+                ${s.editions
+                  .map(
+                    (ed, idx) => `
+                    <button type="button" class="edition-card" data-pick-edition="${idx}">
+                      ${renderCover(ed, 'card')}
+                      <div class="edition-card-meta">
+                        <span class="font-display" style="font-size:0.95rem;color:var(--text-primary);">
+                          ${ed.edition_year ? escHtml(ed.edition_year) : 'Year —'}
+                        </span>
+                        <span style="font-size:11px;color:var(--text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                          ${escHtml(ed.publisher || ed.source)}
+                        </span>
+                        ${ed.isbn ? `<span class="mono" style="font-size:10px;color:var(--text-muted);">${escHtml(ed.isbn)}</span>` : ''}
+                      </div>
+                    </button>
+                  `
+                  )
+                  .join('')}
+              </div>
+            `
+      }
+    `;
+  } else if (s.loading) {
+    resultsHtml = `<p style="color:var(--text-secondary);">Searching Open Library &amp; Google Books…</p>`;
+  } else if (s.error) {
+    resultsHtml = `<div class="settings-feedback settings-feedback--error">${escHtml(s.error)}</div>`;
+  } else if (s.works.length > 0) {
+    resultsHtml = `
+      <div class="work-result-list">
+        ${s.works
+          .map(
+            (w, idx) => `
+            <div class="work-result-item">
+              ${renderCover(w, 'sm')}
+              <div style="min-width:0;flex:1;display:flex;flex-direction:column;gap:3px;">
+                <div style="font-weight:600;">${escHtml(w.title)}</div>
+                <div style="font-size:13px;color:var(--text-secondary);">
+                  ${escHtml(w.author || 'Unknown author')}
+                  ${w.first_publish_year ? ` · <span class="mono">${escHtml(w.first_publish_year)}</span>` : ''}
+                  ${w.edition_count > 1 ? ` · ${escHtml(w.edition_count)} editions` : ''}
+                </div>
+                <div style="display:flex;gap:8px;margin-top:4px;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-primary btn-sm" data-choose-editions="${idx}">
+                    Choose Edition →
+                  </button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-quick-prefill-work="${idx}">
+                    Quick Prefill
+                  </button>
+                </div>
+              </div>
+            </div>
+          `
+          )
+          .join('')}
       </div>
     `;
+  } else if (s.query) {
+    resultsHtml = `<p style="color:var(--text-muted);">No works matched "${escHtml(s.query)}".</p>`;
   }
 
   return `
+    <div class="modal-body">
+      <form id="title-search-form" style="display:flex;gap:8px;">
+        <div class="search-field-wrap" style="flex:1;">
+          <span class="search-icon" aria-hidden="true">${iconSearch(15)}</span>
+          <input
+            id="title-search-input"
+            type="search"
+            class="search-input"
+            value="${escHtml(s.query)}"
+            placeholder="Search by book title or author…"
+            style="padding-right:12px;"
+          >
+        </div>
+        <button type="submit" class="btn btn-primary btn-sm">Search</button>
+      </form>
+
+      ${renderInlinePocketCheck(localMatches)}
+      ${resultsHtml}
+    </div>
+  `;
+}
+
+function renderManualBody() {
+  const p = modalState.prefill || {};
+  return `
     <form id="manual-add-form">
       <div class="modal-body">
+        ${
+          p.cover_url
+            ? `
+              <div class="share-preview" id="manual-prefill-cover-bar">
+                ${renderCover({ title: p.title || 'Cover', author: p.author || '', cover_url: p.cover_url }, 'xs')}
+                <div style="flex:1;min-width:0;">
+                  <div class="micro-label">Locked Edition Cover</div>
+                  <div class="mono" style="font-size:11px;color:var(--text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                    ${escHtml(p.cover_url)}
+                  </div>
+                </div>
+                <button type="button" class="btn btn-ghost btn-sm" id="clear-prefill-cover-btn">Clear</button>
+              </div>
+            `
+            : ''
+        }
+
         <div class="field-grid">
           <div class="field-group field-group--full">
             <label for="add-title">Title *</label>
-            <input id="add-title" name="title" type="text" required placeholder="Book title">
+            <input id="add-title" name="title" type="text" required value="${escHtml(p.title || '')}" placeholder="Book title">
           </div>
 
           <div class="field-group">
             <label for="add-author">Author</label>
-            <input id="add-author" name="author" type="text" placeholder="Author name">
+            <input id="add-author" name="author" type="text" value="${escHtml(p.author || '')}" placeholder="Author name">
           </div>
 
           <div class="field-group">
@@ -138,17 +602,17 @@ function renderAddBody() {
 
           <div class="field-group">
             <label for="add-isbn">ISBN</label>
-            <input id="add-isbn" name="isbn" class="mono" type="text" placeholder="ISBN-13 or ISBN-10">
+            <input id="add-isbn" name="isbn" class="mono" type="text" value="${escHtml(p.isbn || '')}" placeholder="ISBN-13 or ISBN-10">
           </div>
 
           <div class="field-group">
             <label for="add-year">Edition Year</label>
-            <input id="add-year" name="edition_year" class="mono" type="number" placeholder="e.g. 2020">
+            <input id="add-year" name="edition_year" class="mono" type="number" value="${p.edition_year ?? ''}" placeholder="e.g. 2020">
           </div>
 
           <div class="field-group">
             <label for="add-publisher">Publisher</label>
-            <input id="add-publisher" name="publisher" type="text" placeholder="Publisher">
+            <input id="add-publisher" name="publisher" type="text" value="${escHtml(p.publisher || '')}" placeholder="Publisher">
           </div>
 
           <div class="field-group">
@@ -178,7 +642,7 @@ function renderAddBody() {
 
           <div class="field-group field-group--full">
             <label for="add-cover">Cover Image URL (auto-fetched if blank)</label>
-            <input id="add-cover" name="cover_url" type="url" placeholder="https://… (leave blank to auto-fetch)">
+            <input id="add-cover" name="cover_url" type="url" value="${escHtml(p.cover_url || '')}" placeholder="https://… (leave blank to auto-fetch)">
           </div>
         </div>
 
@@ -197,6 +661,29 @@ function renderAddBody() {
       </div>
     </form>
   `;
+}
+
+function renderAddBody() {
+  if (modalState.tab === 'scan') return renderScanBody();
+  if (modalState.tab === 'search') return renderSearchBody();
+  if (modalState.tab === 'import') {
+    return `
+      <div class="modal-body">
+        <div class="slice-notice">
+          <h3 class="font-display" style="font-size:1.1rem;">Libib CSV &amp; JSON Backup Import (Slice 4)</h3>
+          <p style="color:var(--text-secondary);">
+            Slice 4 adds Libib CSV import (mapping <span class="mono">group</span> to pinned tags), native JSON restore, and the 1 req/sec metadata enrichment queue.
+          </p>
+          <div>
+            <button type="button" class="btn btn-secondary btn-sm" data-modal-tab="manual">
+              Switch to Manual / Wishlist Entry
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+  return renderManualBody();
 }
 
 export function renderModal() {
@@ -222,6 +709,8 @@ export function renderModal() {
     </div>
   `;
 
+  attachCoverErrorHandlers(mount);
+
   mount.querySelector('#modal-backdrop')?.addEventListener('click', (e) => {
     if (e.target.id === 'modal-backdrop') closeModal();
   });
@@ -230,75 +719,226 @@ export function renderModal() {
 
   mount.querySelectorAll('[data-modal-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      modalState.tab = btn.dataset.modalTab;
+      const nextTab = btn.dataset.modalTab;
+      if (modalState.tab === 'scan' && nextTab !== 'scan') {
+        stopScanner();
+        modalState.scan.cameraStatus = 'Camera stopped';
+      }
+      modalState.tab = nextTab;
       renderModal();
-      if (modalState.tab === 'manual') {
+      if (nextTab === 'manual') {
         document.getElementById('add-title')?.focus();
+      } else if (nextTab === 'search') {
+        document.getElementById('title-search-input')?.focus();
+      } else if (nextTab === 'scan') {
+        refreshCameraDeviceList();
+        document.getElementById('scan-isbn-input')?.focus();
       }
     });
   });
 
-  const extraContainer = mount.querySelector('#add-extra-rows');
-  mount.querySelector('#add-extra-row-btn')?.addEventListener('click', () => {
-    if (!extraContainer) return;
-    const row = document.createElement('div');
-    row.className = 'extra-meta-row';
-    row.innerHTML = `
-      <input type="text" class="add-extra-key" placeholder="Field (e.g. Translator)">
-      <input type="text" class="add-extra-val" placeholder="Value">
-      <button type="button" class="icon-btn" aria-label="Remove row" style="color:var(--accent-danger);">×</button>
-    `;
-    row.querySelector('button').addEventListener('click', () => row.remove());
-    extraContainer.appendChild(row);
-    row.querySelector('.add-extra-key').focus();
-  });
-
-  const form = mount.querySelector('#manual-add-form');
-  form?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const fd = new FormData(form);
-    const title = String(fd.get('title') ?? '').trim();
-    if (!title) return;
-
-    const extraMeta = {};
-    mount.querySelectorAll('#add-extra-rows .extra-meta-row').forEach((row) => {
-      const k = row.querySelector('.add-extra-key')?.value.trim();
-      const v = row.querySelector('.add-extra-val')?.value ?? '';
-      if (k) extraMeta[k] = v;
-    });
-
-    const tagNames = String(fd.get('tags') ?? '')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-
-    const created = await createBook(
-      {
-        title,
-        author: fd.get('author'),
-        status: fd.get('status'),
-        isbn: fd.get('isbn'),
-        edition_year: fd.get('edition_year'),
-        publisher: fd.get('publisher'),
-        shelf_location: fd.get('shelf_location'),
-        notebook_ref: fd.get('notebook_ref'),
-        recommended_by: fd.get('recommended_by'),
-        recommendation_notes: fd.get('recommendation_notes'),
-        cover_url: fd.get('cover_url'),
-        extra_meta: extraMeta,
-      },
-      tagNames
-    );
-
-    closeModal();
-
-    if (!String(fd.get('cover_url') ?? '').trim()) {
-      fetchEditionCover(created).then((url) => {
-        const latest = state.books.get(created.id);
-        if (url && latest && !latest.cover_url) {
-          updateBook(created.id, { cover_url: url }, { recordUndo: false });
+  if (modalState.tab === 'scan') {
+    const camSelect = mount.querySelector('#scanner-camera-select');
+    if (camSelect) {
+      renderCameraOptions(camSelect, modalState.scan.devices, modalState.scan.selectedDeviceId);
+      camSelect.addEventListener('change', async () => {
+        modalState.scan.selectedDeviceId = camSelect.value;
+        saveCameraId(camSelect.value);
+        if (isScannerRunning()) {
+          await beginCameraScan();
         }
       });
     }
-  });
+
+    mount.querySelector('#scanner-toggle-btn')?.addEventListener('click', async () => {
+      if (isScannerRunning()) {
+        await stopScanner();
+        modalState.scan.cameraStatus = 'Camera stopped';
+        const pill = document.getElementById('scanner-status-pill');
+        const btn = document.getElementById('scanner-toggle-btn');
+        if (pill) pill.textContent = 'Camera stopped';
+        if (btn) btn.textContent = 'Start Camera';
+      } else {
+        await beginCameraScan();
+      }
+    });
+
+    mount.querySelector('#scan-isbn-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const val = mount.querySelector('#scan-isbn-input')?.value || '';
+      runIsbnLookup(val);
+    });
+
+    bindPocketAndResultActions(mount);
+    return;
+  }
+
+  if (modalState.tab === 'search') {
+    mount.querySelector('#title-search-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const q = mount.querySelector('#title-search-input')?.value.trim() || '';
+      if (!q) return;
+      modalState.search = {
+        query: q,
+        loading: true,
+        works: [],
+        selectedWork: null,
+        editionsLoading: false,
+        editions: [],
+        error: '',
+      };
+      renderModal();
+      try {
+        const works = await searchBooksByTitle(q);
+        modalState.search.loading = false;
+        modalState.search.works = works;
+      } catch {
+        modalState.search.loading = false;
+        modalState.search.error = 'Search failed. Check your connection.';
+      }
+      renderModal();
+    });
+
+    mount.querySelectorAll('[data-choose-editions]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const idx = Number.parseInt(btn.dataset.chooseEditions, 10);
+        const work = modalState.search.works[idx];
+        if (!work) return;
+        modalState.search.selectedWork = work;
+        modalState.search.editionsLoading = true;
+        modalState.search.editions = [];
+        renderModal();
+
+        const editions = await fetchWorkEditions(work);
+        modalState.search.editionsLoading = false;
+        modalState.search.editions = editions;
+        renderModal();
+      });
+    });
+
+    mount.querySelectorAll('[data-quick-prefill-work]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number.parseInt(btn.dataset.quickPrefillWork, 10);
+        const work = modalState.search.works[idx];
+        if (!work) return;
+        modalState.prefill = {
+          title: work.title,
+          author: work.author,
+          edition_year: work.first_publish_year,
+          isbn: work.sample_isbn,
+          publisher: work.publisher,
+          cover_url: work.cover_url,
+        };
+        modalState.tab = 'manual';
+        renderModal();
+      });
+    });
+
+    mount.querySelector('#search-back-works-btn')?.addEventListener('click', () => {
+      modalState.search.selectedWork = null;
+      modalState.search.editions = [];
+      renderModal();
+    });
+
+    mount.querySelector('#search-use-work-btn')?.addEventListener('click', () => {
+      const w = modalState.search.selectedWork;
+      if (!w) return;
+      modalState.prefill = {
+        title: w.title,
+        author: w.author,
+        edition_year: w.first_publish_year,
+        isbn: w.sample_isbn,
+        cover_url: w.cover_url,
+      };
+      modalState.tab = 'manual';
+      renderModal();
+    });
+
+    mount.querySelectorAll('[data-pick-edition]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number.parseInt(btn.dataset.pickEdition, 10);
+        const ed = modalState.search.editions[idx];
+        if (!ed) return;
+        modalState.prefill = { ...ed };
+        modalState.tab = 'manual';
+        renderModal();
+      });
+    });
+
+    bindPocketAndResultActions(mount);
+    return;
+  }
+
+  if (modalState.tab === 'manual') {
+    mount.querySelector('#clear-prefill-cover-btn')?.addEventListener('click', () => {
+      const coverInput = mount.querySelector('#add-cover');
+      if (coverInput) coverInput.value = '';
+      mount.querySelector('#manual-prefill-cover-bar')?.remove();
+      if (modalState.prefill) modalState.prefill.cover_url = null;
+    });
+
+    const extraContainer = mount.querySelector('#add-extra-rows');
+    mount.querySelector('#add-extra-row-btn')?.addEventListener('click', () => {
+      if (!extraContainer) return;
+      const row = document.createElement('div');
+      row.className = 'extra-meta-row';
+      row.innerHTML = `
+        <input type="text" class="add-extra-key" placeholder="Field (e.g. Translator)">
+        <input type="text" class="add-extra-val" placeholder="Value">
+        <button type="button" class="icon-btn" aria-label="Remove row" style="color:var(--accent-danger);">×</button>
+      `;
+      row.querySelector('button').addEventListener('click', () => row.remove());
+      extraContainer.appendChild(row);
+      row.querySelector('.add-extra-key').focus();
+    });
+
+    const form = mount.querySelector('#manual-add-form');
+    form?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const title = String(fd.get('title') ?? '').trim();
+      if (!title) return;
+
+      const extraMeta = {};
+      mount.querySelectorAll('#add-extra-rows .extra-meta-row').forEach((row) => {
+        const k = row.querySelector('.add-extra-key')?.value.trim();
+        const v = row.querySelector('.add-extra-val')?.value ?? '';
+        if (k) extraMeta[k] = v;
+      });
+
+      const tagNames = String(fd.get('tags') ?? '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      const created = await createBook(
+        {
+          title,
+          author: fd.get('author'),
+          status: fd.get('status'),
+          isbn: fd.get('isbn'),
+          edition_year: fd.get('edition_year'),
+          publisher: fd.get('publisher'),
+          shelf_location: fd.get('shelf_location'),
+          notebook_ref: fd.get('notebook_ref'),
+          recommended_by: fd.get('recommended_by'),
+          recommendation_notes: fd.get('recommendation_notes'),
+          cover_url: fd.get('cover_url'),
+          extra_meta: extraMeta,
+        },
+        tagNames
+      );
+
+      closeModal();
+
+      if (!String(fd.get('cover_url') ?? '').trim()) {
+        fetchEditionCover(created).then((url) => {
+          const latest = state.books.get(created.id);
+          if (url && latest && !latest.cover_url) {
+            updateBook(created.id, { cover_url: url }, { recordUndo: false });
+          }
+        });
+      }
+    });
+  }
 }

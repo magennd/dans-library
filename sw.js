@@ -1,4 +1,4 @@
-const SHELL_CACHE = 'dans-library-shell-v2';
+const SHELL_CACHE = 'dans-library-shell-v3';
 const MEDIA_CACHE = 'dans-library-media-v1';
 
 const SHELL_ASSETS = [
@@ -18,6 +18,7 @@ const SHELL_ASSETS = [
   './js/crypto.js',
   './js/db.js',
   './js/metadata.js',
+  './js/scanner.js',
   './js/state.js',
   './js/sync.js',
   './js/undo.js',
@@ -67,7 +68,8 @@ function isMediaOrFontOrigin(url) {
     url.hostname.includes('covers.openlibrary.org') ||
     url.hostname.includes('books.google.') ||
     url.hostname.includes('fonts.googleapis.com') ||
-    url.hostname.includes('fonts.gstatic.com')
+    url.hostname.includes('fonts.gstatic.com') ||
+    url.hostname === 'unpkg.com'
   );
 }
 
