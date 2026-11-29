@@ -1,4 +1,15 @@
 import {
+  getBooksNeedingEnrichment,
+  getEnrichmentState,
+  parseJsonBackup,
+  pauseEnrichment,
+  prepareCsvImport,
+  resumeEnrichment,
+  startEnrichment,
+  stopEnrichment,
+  subscribeEnrichment,
+} from '../importer.js';
+import {
   fetchEditionCover,
   fetchWorkEditions,
   isValidIsbn,
@@ -21,16 +32,36 @@ import {
 } from '../scanner.js';
 import {
   createBook,
+  importMappedBooks,
+  restoreJsonBackup,
   setBookStatus,
   setSelectedBook,
   state,
   updateBook,
 } from '../state.js';
-import { escHtml, normalizeIsbn } from '../utils.js';
+import { escHtml, normalizeIsbn, parseExtraMeta } from '../utils.js';
 import { attachCoverErrorHandlers, renderCover } from './cover.js';
 import { iconChevronLeft, iconClose, iconSearch } from './icons.js';
 
 let scanDetectedTimer = null;
+
+function createEmptyImportState(prevLastImportedIds = []) {
+  return {
+    fileName: '',
+    fileType: '', // 'csv' | 'json'
+    rawText: '',
+    groupTarget: 'series', // 'series' | 'pinned_tag' | 'both' | 'shelf'
+    duplicateMode: 'skip', // 'skip' | 'merge_missing' | 'import_all'
+    includeDescription: false,
+    restoreMode: 'merge', // 'merge' | 'replace'
+    preparedCsv: null,
+    preparedJson: null,
+    busy: false,
+    error: '',
+    resultMessage: '',
+    lastImportedIds: prevLastImportedIds,
+  };
+}
 
 let modalState = {
   open: false,
@@ -57,7 +88,14 @@ let modalState = {
     editions: [],
     error: '',
   },
+  import: createEmptyImportState(),
 };
+
+subscribeEnrichment(() => {
+  if (modalState.open && modalState.tab === 'import') {
+    refreshImportEnrichPanel();
+  }
+});
 
 export function isModalOpen() {
   return modalState.open;
@@ -101,6 +139,7 @@ export function openAddModal(initialTab = 'manual', options = {}) {
       editions: [],
       error: '',
     },
+    import: createEmptyImportState(modalState.import?.lastImportedIds || []),
   };
   renderModal();
 
@@ -824,26 +863,326 @@ function renderManualBody() {
   `;
 }
 
-function renderAddBody() {
-  if (modalState.tab === 'scan') return renderScanBody();
-  if (modalState.tab === 'search') return renderSearchBody();
-  if (modalState.tab === 'import') {
-    return `
-      <div class="modal-body">
-        <div class="slice-notice">
-          <h3 class="font-display" style="font-size:1.1rem;">Libib CSV &amp; JSON Backup Import (Slice 4)</h3>
-          <p style="color:var(--text-secondary);">
-            Slice 4 adds Libib CSV import (mapping <span class="mono">group</span> to pinned tags), native JSON restore, and the 1 req/sec metadata enrichment queue.
-          </p>
-          <div>
-            <button type="button" class="btn btn-secondary btn-sm" data-modal-tab="manual">
-              Switch to Manual / Wishlist Entry
-            </button>
-          </div>
+function renderImportEnrichHtml() {
+  const enrich = getEnrichmentState();
+  const allMissing = getBooksNeedingEnrichment(null);
+  const recentIds = modalState.import.lastImportedIds || [];
+  const recentMissing = recentIds.length > 0 ? getBooksNeedingEnrichment(recentIds) : [];
+  const pct = enrich.total > 0 ? Math.round((enrich.processed / enrich.total) * 100) : 0;
+
+  let controlsHtml = '';
+  if (enrich.status === 'running') {
+    controlsHtml = `
+      <button type="button" class="btn btn-secondary btn-sm" id="enrich-pause-btn">Pause</button>
+      <button type="button" class="btn btn-danger btn-sm" id="enrich-stop-btn">Stop</button>
+    `;
+  } else if (enrich.status === 'paused') {
+    controlsHtml = `
+      <button type="button" class="btn btn-primary btn-sm" id="enrich-resume-btn">Resume</button>
+      <button type="button" class="btn btn-danger btn-sm" id="enrich-stop-btn">Stop</button>
+    `;
+  } else {
+    controlsHtml = `
+      <button
+        type="button"
+        class="btn btn-primary btn-sm"
+        id="enrich-start-all-btn"
+        ${allMissing.length === 0 ? 'disabled' : ''}
+      >
+        Fetch Missing Covers (${allMissing.length})
+      </button>
+      ${
+        recentMissing.length > 0 && recentMissing.length < allMissing.length
+          ? `<button type="button" class="btn btn-secondary btn-sm" id="enrich-start-recent-btn">Imported Only (${recentMissing.length})</button>`
+          : ''
+      }
+    `;
+  }
+
+  const progressHtml =
+    enrich.total > 0
+      ? `
+      <div class="enrich-progress-track" aria-label="Enrichment progress">
+        <div class="enrich-progress-bar" style="width:${pct}%;"></div>
+      </div>
+      <div class="settings-meta-line">
+        <span class="mono">${enrich.processed} / ${enrich.total} · Enriched: ${enrich.enriched} · Unmatched: ${enrich.unmatched.length}</span>
+        <span>${escHtml(enrich.status === 'running' ? enrich.currentTitle : enrich.status)}</span>
+      </div>
+    `
+      : '';
+
+  const unmatchedHtml =
+    enrich.unmatched.length > 0
+      ? `
+      <div style="display:flex;flex-direction:column;gap:6px;">
+        <div class="micro-label">Needs Manual Review (${enrich.unmatched.length})</div>
+        <div class="enrich-unmatched-list">
+          ${enrich.unmatched
+            .map(
+              (u) => `
+              <div class="enrich-unmatched-row">
+                <div style="min-width:0;flex:1;">
+                  <div style="font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                    ${escHtml(u.title)}
+                  </div>
+                  <div style="font-size:11px;color:var(--text-muted);">
+                    ${u.isbn ? `<span class="mono">${escHtml(u.isbn)}</span> · ` : ''}${escHtml(u.reason)}
+                  </div>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" data-modal-open-book="${escHtml(u.id)}">
+                  Open
+                </button>
+              </div>
+            `
+            )
+            .join('')}
         </div>
+      </div>
+    `
+      : '';
+
+  return `
+    <div class="settings-card">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <h3 class="font-display" style="font-size:1.05rem;">Enrich Missing Covers &amp; Metadata</h3>
+        <span class="mono" style="font-size:11px;color:var(--text-muted);">~1 req/sec</span>
+      </div>
+
+      <p style="font-size:13px;color:var(--text-secondary);">
+        Looks up missing covers, publishers, and edition years via Open Library &amp; Google Books without exceeding rate limits.
+        <span class="mono">${allMissing.length}</span> ${allMissing.length === 1 ? 'book needs' : 'books need'} enrichment.
+      </p>
+
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+        ${controlsHtml}
+      </div>
+
+      ${progressHtml}
+      ${unmatchedHtml}
+    </div>
+  `;
+}
+
+function refreshImportEnrichPanel() {
+  const panel = document.getElementById('import-enrich-panel');
+  if (!panel) return;
+  panel.innerHTML = renderImportEnrichHtml();
+  bindImportEnrichPanel(panel);
+}
+
+function bindImportEnrichPanel(panel) {
+  panel.querySelector('#enrich-start-all-btn')?.addEventListener('click', () => {
+    startEnrichment(null);
+  });
+  panel.querySelector('#enrich-start-recent-btn')?.addEventListener('click', () => {
+    startEnrichment(modalState.import.lastImportedIds);
+  });
+  panel.querySelector('#enrich-pause-btn')?.addEventListener('click', pauseEnrichment);
+  panel.querySelector('#enrich-resume-btn')?.addEventListener('click', resumeEnrichment);
+  panel.querySelector('#enrich-stop-btn')?.addEventListener('click', stopEnrichment);
+  bindPocketAndResultActions(panel);
+}
+
+function renderImportBody() {
+  const imp = modalState.import;
+
+  let filePreviewHtml = '';
+  if (imp.fileType === 'csv' && imp.preparedCsv) {
+    const p = imp.preparedCsv;
+    const statusParts = Object.entries(p.statusCounts)
+      .map(([k, v]) => `${k}: ${v}`)
+      .join(' · ');
+
+    const willProcessCount =
+      imp.duplicateMode === 'skip'
+        ? p.newCount
+        : p.newCount + p.duplicateCount;
+
+    filePreviewHtml = `
+      <div class="import-stats-row">
+        <span class="chip">${p.totalRows} rows (${p.newCount} new, ${p.duplicateCount} duplicates)</span>
+        ${p.ratedCount ? `<span class="chip">${p.ratedCount} rated</span>` : ''}
+        ${p.distinctGroups.length ? `<span class="chip">${p.distinctGroups.length} groups</span>` : ''}
+        ${p.distinctTags.length ? `<span class="chip">${p.distinctTags.length} tags</span>` : ''}
+      </div>
+
+      ${
+        statusParts
+          ? `<div class="mono" style="font-size:11px;color:var(--text-muted);">${escHtml(statusParts)}</div>`
+          : ''
+      }
+
+      <div class="field-grid">
+        <div class="field-group">
+          <label for="import-group-target">Libib "group" column →</label>
+          <select id="import-group-target">
+            <option value="series" ${imp.groupTarget === 'series' ? 'selected' : ''}>Series (+ auto Book #)</option>
+            <option value="pinned_tag" ${imp.groupTarget === 'pinned_tag' ? 'selected' : ''}>Pinned Sidebar Tag</option>
+            <option value="both" ${imp.groupTarget === 'both' ? 'selected' : ''}>Both Series &amp; Pinned Tag</option>
+            <option value="shelf" ${imp.groupTarget === 'shelf' ? 'selected' : ''}>Shelf Location</option>
+          </select>
+        </div>
+
+        <div class="field-group">
+          <label for="import-duplicate-mode">Duplicates (matching ISBN/title)</label>
+          <select id="import-duplicate-mode">
+            <option value="skip" ${imp.duplicateMode === 'skip' ? 'selected' : ''}>Skip existing books</option>
+            <option value="merge_missing" ${imp.duplicateMode === 'merge_missing' ? 'selected' : ''}>Fill missing fields &amp; tags</option>
+            <option value="import_all" ${imp.duplicateMode === 'import_all' ? 'selected' : ''}>Import anyway</option>
+          </select>
+        </div>
+      </div>
+
+      <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text-secondary);cursor:pointer;">
+        <input type="checkbox" id="import-include-desc" ${imp.includeDescription ? 'checked' : ''} style="width:auto;">
+        <span>Include Libib publisher description in Custom Fields</span>
+      </label>
+
+      <div class="import-preview-wrap">
+        <table class="import-preview-table">
+          <thead>
+            <tr>
+              <th>Title</th>
+              <th>Author</th>
+              <th>Status</th>
+              <th>Year</th>
+              <th>Series / Tags</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${p.sampleItems
+              .map((item) => {
+                const b = item.book;
+                const meta = parseExtraMeta(b.extra_meta);
+                const seriesStr = meta.series
+                  ? `${meta.series}${meta.series_index ? ` #${meta.series_index}` : ''}`
+                  : '';
+                const tagsStr = item.tags.map((t) => `#${t.name}`).join(' ');
+                return `
+                  <tr>
+                    <td>
+                      <div style="font-weight:600;">${escHtml(b.title)}</div>
+                      ${item.isDuplicate ? '<span class="mono" style="font-size:10px;color:var(--status-wishlist);">duplicate</span>' : ''}
+                    </td>
+                    <td>${escHtml(b.author || '—')}</td>
+                    <td><span class="mono" style="font-size:11px;">${escHtml(b.status)}</span></td>
+                    <td><span class="mono" style="font-size:11px;">${b.edition_year || '—'}</span></td>
+                    <td style="font-size:12px;color:var(--text-secondary);">
+                      ${escHtml([seriesStr, tagsStr].filter(Boolean).join(' · ') || '—')}
+                    </td>
+                  </tr>
+                `;
+              })
+              .join('')}
+          </tbody>
+        </table>
+      </div>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;">
+        <button type="button" class="btn btn-ghost btn-sm" id="import-clear-file-btn">Clear File</button>
+        <button
+          type="button"
+          class="btn btn-primary btn-sm"
+          id="import-run-csv-btn"
+          ${imp.busy || willProcessCount === 0 ? 'disabled' : ''}
+        >
+          ${imp.busy ? 'Importing…' : `Import ${willProcessCount} ${willProcessCount === 1 ? 'Book' : 'Books'}`}
+        </button>
+      </div>
+    `;
+  } else if (imp.fileType === 'json' && imp.preparedJson) {
+    const j = imp.preparedJson;
+    filePreviewHtml = `
+      <div class="import-stats-row">
+        <span class="chip">${j.books.length} books (${j.newCount} new, ${j.duplicateCount} already present)</span>
+        <span class="chip">${j.tags.length} tags</span>
+        ${j.autolists ? `<span class="chip">${j.autolists.length} autolists</span>` : ''}
+        ${j.appVersion ? `<span class="chip">v${escHtml(j.appVersion)}</span>` : ''}
+      </div>
+
+      <div class="field-group">
+        <label for="import-restore-mode">Restore Mode</label>
+        <select id="import-restore-mode">
+          <option value="merge" ${imp.restoreMode === 'merge' ? 'selected' : ''}>Merge missing books &amp; tags into library</option>
+          <option value="replace" ${imp.restoreMode === 'replace' ? 'selected' : ''}>Replace entire local library (also syncs deletions)</option>
+        </select>
+      </div>
+
+      ${
+        imp.restoreMode === 'replace'
+          ? `<div class="settings-feedback settings-feedback--error">Warning: Replace overwrites all current local books and queues deletions on next Turso sync.</div>`
+          : ''
+      }
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;">
+        <button type="button" class="btn btn-ghost btn-sm" id="import-clear-file-btn">Clear File</button>
+        <button type="button" class="btn btn-primary btn-sm" id="import-run-json-btn" ${imp.busy ? 'disabled' : ''}>
+          ${imp.busy ? 'Restoring…' : 'Restore JSON Backup'}
+        </button>
       </div>
     `;
   }
+
+  return `
+    <div class="modal-body">
+      <div class="settings-card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <h3 class="font-display" style="font-size:1.05rem;">Libib CSV &amp; JSON Backup Import</h3>
+          ${imp.fileName ? `<span class="mono" style="font-size:11px;color:var(--text-muted);">${escHtml(imp.fileName)}</span>` : ''}
+        </div>
+
+        <p style="font-size:13px;color:var(--text-secondary);">
+          Import a Libib CSV export (preserving ratings, statuses, dates, tags, and series groups) or restore a Dan's Library JSON backup.
+        </p>
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <button type="button" class="btn btn-secondary btn-sm" id="import-choose-file-btn">
+            ${imp.fileName ? 'Choose Different File…' : 'Choose .csv or .json File…'}
+          </button>
+          <input type="file" id="import-file-input" accept=".csv,.json,text/csv,application/json" hidden>
+        </div>
+
+        ${filePreviewHtml}
+
+        ${imp.error ? `<div class="settings-feedback settings-feedback--error">${escHtml(imp.error)}</div>` : ''}
+        ${imp.resultMessage ? `<div class="settings-feedback settings-feedback--ok">${escHtml(imp.resultMessage)}</div>` : ''}
+      </div>
+
+      <div id="import-enrich-panel">
+        ${renderImportEnrichHtml()}
+      </div>
+    </div>
+  `;
+}
+
+function reparseImportFile() {
+  const imp = modalState.import;
+  if (!imp.rawText) return;
+  imp.error = '';
+
+  try {
+    if (imp.fileType === 'json') {
+      imp.preparedJson = parseJsonBackup(imp.rawText, [...state.books.values()]);
+      imp.preparedCsv = null;
+    } else {
+      imp.preparedCsv = prepareCsvImport(imp.rawText, [...state.books.values()], {
+        groupTarget: imp.groupTarget,
+        includeDescription: imp.includeDescription,
+      });
+      imp.preparedJson = null;
+    }
+  } catch (err) {
+    imp.error = err?.message || 'Could not read import file.';
+    imp.preparedCsv = null;
+    imp.preparedJson = null;
+  }
+}
+
+function renderAddBody() {
+  if (modalState.tab === 'scan') return renderScanBody();
+  if (modalState.tab === 'search') return renderSearchBody();
+  if (modalState.tab === 'import') return renderImportBody();
   return renderManualBody();
 }
 
@@ -977,6 +1316,115 @@ export function renderModal() {
     });
 
     bindPocketAndResultActions(mount);
+    return;
+  }
+
+  if (modalState.tab === 'import') {
+    const fileInput = mount.querySelector('#import-file-input');
+    mount.querySelector('#import-choose-file-btn')?.addEventListener('click', () => {
+      fileInput?.click();
+    });
+
+    fileInput?.addEventListener('change', async () => {
+      const file = fileInput.files?.[0];
+      fileInput.value = '';
+      if (!file) return;
+
+      const text = await file.text();
+      const lowerName = file.name.toLowerCase();
+      const trimmed = text.trimStart();
+      const isJson = lowerName.endsWith('.json') || trimmed.startsWith('{');
+
+      modalState.import.fileName = file.name;
+      modalState.import.fileType = isJson ? 'json' : 'csv';
+      modalState.import.rawText = text;
+      modalState.import.resultMessage = '';
+      reparseImportFile();
+      renderModal();
+    });
+
+    mount.querySelector('#import-group-target')?.addEventListener('change', (e) => {
+      modalState.import.groupTarget = e.target.value;
+      reparseImportFile();
+      renderModal();
+    });
+
+    mount.querySelector('#import-duplicate-mode')?.addEventListener('change', (e) => {
+      modalState.import.duplicateMode = e.target.value;
+      renderModal();
+    });
+
+    mount.querySelector('#import-include-desc')?.addEventListener('change', (e) => {
+      modalState.import.includeDescription = Boolean(e.target.checked);
+      reparseImportFile();
+      renderModal();
+    });
+
+    mount.querySelector('#import-restore-mode')?.addEventListener('change', (e) => {
+      modalState.import.restoreMode = e.target.value;
+      renderModal();
+    });
+
+    mount.querySelector('#import-clear-file-btn')?.addEventListener('click', () => {
+      modalState.import = createEmptyImportState(modalState.import.lastImportedIds);
+      renderModal();
+    });
+
+    mount.querySelector('#import-run-csv-btn')?.addEventListener('click', async () => {
+      const prepared = modalState.import.preparedCsv;
+      if (!prepared) return;
+      modalState.import.busy = true;
+      modalState.import.error = '';
+      modalState.import.resultMessage = '';
+      renderModal();
+
+      try {
+        const res = await importMappedBooks(prepared.items, {
+          duplicateMode: modalState.import.duplicateMode,
+        });
+        modalState.import.busy = false;
+        modalState.import.lastImportedIds = res.importedIds;
+        reparseImportFile();
+        modalState.import.resultMessage =
+          `Imported ${res.addedCount} added` +
+          (res.updatedCount ? `, ${res.updatedCount} updated` : '') +
+          (res.skippedCount ? `, ${res.skippedCount} skipped` : '') +
+          (res.createdTagCount ? ` (${res.createdTagCount} new tags).` : '.');
+        renderModal();
+      } catch (err) {
+        modalState.import.busy = false;
+        modalState.import.error = err?.message || 'CSV import failed.';
+        renderModal();
+      }
+    });
+
+    mount.querySelector('#import-run-json-btn')?.addEventListener('click', async () => {
+      const prepared = modalState.import.preparedJson;
+      if (!prepared) return;
+      modalState.import.busy = true;
+      modalState.import.error = '';
+      modalState.import.resultMessage = '';
+      renderModal();
+
+      try {
+        const res = await restoreJsonBackup(prepared, {
+          mode: modalState.import.restoreMode,
+        });
+        modalState.import.busy = false;
+        reparseImportFile();
+        modalState.import.resultMessage = res.replaced
+          ? `Restored ${res.addedCount} books (full library replace).`
+          : `Merged ${res.addedCount} missing books (${res.skippedCount} already in library).`;
+        renderModal();
+      } catch (err) {
+        modalState.import.busy = false;
+        modalState.import.error = err?.message || 'JSON restore failed.';
+        renderModal();
+      }
+    });
+
+    const enrichPanel = mount.querySelector('#import-enrich-panel');
+    if (enrichPanel) bindImportEnrichPanel(enrichPanel);
     return;
   }
 

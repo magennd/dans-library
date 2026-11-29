@@ -1,4 +1,4 @@
-const SHELL_CACHE = 'dans-library-shell-v8';
+const SHELL_CACHE = 'dans-library-shell-v9';
 const MEDIA_CACHE = 'dans-library-media-v1';
 
 const SHELL_ASSETS = [
@@ -17,6 +17,7 @@ const SHELL_ASSETS = [
   './js/autolists.js',
   './js/crypto.js',
   './js/db.js',
+  './js/importer.js',
   './js/metadata.js',
   './js/scanner.js',
   './js/state.js',

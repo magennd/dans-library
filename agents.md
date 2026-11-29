@@ -78,8 +78,11 @@ CREATE INDEX IF NOT EXISTS idx_books_isbn ON books(isbn);
    - **Primary — Open Library API:** ISBN lookup (`bibkeys=ISBN:...`), title/author search, work editions list, and high-res cover retrieval (`covers.openlibrary.org`).
    - **Fallback — Google Books API:** Used when Open Library lacks a match or cover image.
    - **Editable & Deletable Fields:** API results only pre-fill forms; users can edit any core column or custom `extra_meta` key-value pair afterwards.
-3. **Slice 4 Roadmap — CSV / JSON Bulk Import (Upcoming):**
-   - Replace the Import tab placeholder in `js/ui/modal-add.js` with Libib CSV parsing (`title`, `creators`, `ean_isbn13`, `upc_isbn10`, `publisher`, `publish_date`, `tags`, `group`, `notes`) — mapping Libib's `group` column to pinned tags (`is_pinned = 1`) — plus native JSON backup restore and a paced (~1 req/sec) metadata/cover enrichment queue with unmatched ISBN summary.
+3. **CSV / JSON Bulk Import & Enrichment (`js/importer.js`, `js/ui/modal-add.js`):**
+   - Full RFC-4180 CSV parser supporting Libib CSV exports (`title`, `creators`, `ean_isbn13`, `upc_isbn10`, `publisher`, `publish_date`, `tags`, `group`, `notes`, `rating`, `review`, `length`, `status`, `began`, `completed`, `added`, optional `description`).
+   - Maps Libib `status` (`Completed`, `In progress`, `Abandoned`, `Not begun`), preserves `began`/`completed` without falsely auto-stamping missing dates, imports `rating`/`Review`/`Pages`, and lets the user map Libib `group` to `Series` (+ auto-extracted `series_index`), pinned sidebar tags (`is_pinned = 1`), both, or `shelf_location`.
+   - Native JSON backup restore supports `merge` (skipping existing IDs/ISBNs/titles) and full `replace` (atomic `IndexedDB` swap + queued Turso delete/upsert sync ops).
+   - Paced (~1 req/sec) background enrichment queue (`startEnrichment` with Pause/Resume/Stop) fetches missing covers, publishers, and edition years via Open Library + Google Books and lists unmatched titles for quick manual review.
 
 ---
 

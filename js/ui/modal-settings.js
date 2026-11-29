@@ -10,8 +10,9 @@ import {
   testTursoConnection,
   unlockAndSync,
 } from '../sync.js';
-import { APP_VERSION, escHtml, todayISO } from '../utils.js';
+import { escHtml, todayISO, APP_VERSION } from '../utils.js';
 import { iconClose, iconCloud, iconLock } from './icons.js';
+import { openAddModal } from './modal-add.js';
 
 let settingsUi = {
   open: false,
@@ -334,9 +335,12 @@ export function renderSettingsModal() {
               <span class="mono">${state.tags.size}</span> tags ·
               <span class="mono">${state.autolists.length}</span> autolist rules stored locally for instant offline access.
             </p>
-            <div>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;">
               <button type="button" class="btn btn-secondary btn-sm" id="settings-export-json-btn">
                 Export JSON Backup
+              </button>
+              <button type="button" class="btn btn-secondary btn-sm" id="settings-import-btn">
+                Import CSV / Restore JSON
               </button>
             </div>
           </div>
@@ -358,6 +362,10 @@ export function renderSettingsModal() {
   mount.querySelector('#settings-close-btn')?.addEventListener('click', closeSettingsModal);
   mount.querySelector('#settings-done-btn')?.addEventListener('click', closeSettingsModal);
   mount.querySelector('#settings-export-json-btn')?.addEventListener('click', exportJsonBackup);
+  mount.querySelector('#settings-import-btn')?.addEventListener('click', () => {
+    closeSettingsModal();
+    openAddModal('import');
+  });
 
   const urlInput = mount.querySelector('#settings-turso-url');
   const tokenInput = mount.querySelector('#settings-turso-token');

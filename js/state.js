@@ -870,3 +870,398 @@ export function getPocketCheckMatches(query) {
   }
   return matches.slice(0, 3);
 }
+
+export async function importMappedBooks(preparedItems, { duplicateMode = 'skip' } = {}) {
+  const tagByLower = new Map();
+  for (const t of state.tags.values()) {
+    tagByLower.set(t.name.trim().toLowerCase(), { ...t });
+  }
+
+  const tagsToPut = new Map();
+  const booksToPut = [];
+  const bookTagsToPut = [];
+  const syncOps = [];
+  const importedIds = [];
+
+  let addedCount = 0;
+  let updatedCount = 0;
+  let skippedCount = 0;
+  let createdTagCount = 0;
+  const now = nowISO();
+
+  const resolveTagId = (rawTag) => {
+    const name = String(rawTag?.name ?? '').trim();
+    if (!name) return null;
+    const lower = name.toLowerCase();
+    const wantsPinned = rawTag?.is_pinned ? 1 : 0;
+
+    let tag = tagByLower.get(lower);
+    if (!tag) {
+      tag = {
+        id: generateUUID(),
+        name,
+        is_pinned: wantsPinned,
+      };
+      tagByLower.set(lower, tag);
+      tagsToPut.set(tag.id, tag);
+      createdTagCount += 1;
+    } else if (wantsPinned && !tag.is_pinned) {
+      tag = { ...tag, is_pinned: 1 };
+      tagByLower.set(lower, tag);
+      tagsToPut.set(tag.id, tag);
+    }
+    return tag.id;
+  };
+
+  const mergedTagsByBookId = new Map();
+
+  for (const item of preparedItems || []) {
+    const src = item?.book;
+    if (!src?.title) continue;
+
+    if (item.isDuplicate && duplicateMode === 'skip') {
+      skippedCount += 1;
+      continue;
+    }
+
+    const resolvedTagIds = [];
+    const resolvedSet = new Set();
+    for (const rawTag of item.tags || []) {
+      const tid = resolveTagId(rawTag);
+      if (tid && !resolvedSet.has(tid)) {
+        resolvedSet.add(tid);
+        resolvedTagIds.push(tid);
+      }
+    }
+
+    if (item.isDuplicate && duplicateMode === 'merge_missing' && item.matchedBookId) {
+      const existing = state.books.get(item.matchedBookId);
+      if (!existing) {
+        skippedCount += 1;
+        continue;
+      }
+
+      const existingMeta = parseExtraMeta(existing.extra_meta);
+      const srcMeta = parseExtraMeta(src.extra_meta);
+      const mergedMeta = { ...existingMeta };
+      for (const [k, v] of Object.entries(srcMeta)) {
+        if ((mergedMeta[k] === undefined || mergedMeta[k] === '') && v !== '') {
+          mergedMeta[k] = v;
+        }
+      }
+
+      const updated = {
+        ...existing,
+        isbn: existing.isbn || src.isbn || null,
+        author: existing.author || src.author || '',
+        edition_year: existing.edition_year || src.edition_year || null,
+        publisher: existing.publisher || src.publisher || null,
+        cover_url: existing.cover_url || src.cover_url || null,
+        shelf_location: existing.shelf_location || src.shelf_location || '',
+        recommended_by: existing.recommended_by || src.recommended_by || '',
+        recommendation_notes:
+          existing.recommendation_notes || src.recommendation_notes || '',
+        notebook_ref: existing.notebook_ref || src.notebook_ref || '',
+        started_date: existing.started_date || src.started_date || null,
+        finished_date: existing.finished_date || src.finished_date || null,
+        extra_meta: serializeExtraMeta(mergedMeta),
+        updated_at: now,
+      };
+
+      booksToPut.push(updated);
+      importedIds.push(updated.id);
+      syncOps.push(makeSyncOp('upsert_book', updated));
+
+      const combinedTagSet =
+        mergedTagsByBookId.get(updated.id) ||
+        new Set(state.bookTags.get(updated.id) || []);
+      for (const tid of resolvedTagIds) {
+        combinedTagSet.add(tid);
+      }
+      mergedTagsByBookId.set(updated.id, combinedTagSet);
+      updatedCount += 1;
+      continue;
+    }
+
+    const bookId = generateUUID();
+    const created = {
+      id: bookId,
+      isbn: src.isbn || null,
+      title: src.title,
+      author: src.author || '',
+      edition_year: src.edition_year ?? null,
+      publisher: src.publisher || null,
+      cover_url: src.cover_url || null,
+      status: VALID_STATUSES.has(src.status) ? src.status : 'unread',
+      shelf_location: src.shelf_location || '',
+      recommended_by: src.recommended_by || '',
+      recommendation_notes: src.recommendation_notes || '',
+      notebook_ref: src.notebook_ref || '',
+      started_date: src.started_date || null,
+      finished_date: src.finished_date || null,
+      extra_meta:
+        typeof src.extra_meta === 'string'
+          ? src.extra_meta
+          : serializeExtraMeta(src.extra_meta),
+      created_at: src.created_at || now,
+      updated_at: now,
+    };
+
+    booksToPut.push(created);
+    importedIds.push(created.id);
+    syncOps.push(makeSyncOp('upsert_book', created));
+
+    if (resolvedTagIds.length > 0) {
+      for (const tid of resolvedTagIds) {
+        bookTagsToPut.push({ book_id: bookId, tag_id: tid });
+      }
+      syncOps.push(makeSyncOp('set_book_tags', { book_id: bookId, tag_ids: resolvedTagIds }));
+    }
+    addedCount += 1;
+  }
+
+  for (const [bookId, tagSet] of mergedTagsByBookId.entries()) {
+    const tagIds = [...tagSet];
+    for (const tid of tagIds) {
+      bookTagsToPut.push({ book_id: bookId, tag_id: tid });
+    }
+    syncOps.push(makeSyncOp('set_book_tags', { book_id: bookId, tag_ids: tagIds }));
+  }
+
+  const tagOps = [...tagsToPut.values()].map((t) => makeSyncOp('upsert_tag', t));
+  const orderedSyncOps = [...tagOps, ...syncOps];
+
+  if (booksToPut.length > 0 || tagsToPut.size > 0) {
+    await db.bulkImport({
+      books: booksToPut,
+      tags: [...tagsToPut.values()],
+      bookTags: bookTagsToPut,
+      syncOps: orderedSyncOps,
+    });
+    await reloadFromDB();
+    triggerLocalMutation();
+  }
+
+  return {
+    importedIds,
+    addedCount,
+    updatedCount,
+    skippedCount,
+    createdTagCount,
+  };
+}
+
+export async function restoreJsonBackup(parsed, { mode = 'merge' } = {}) {
+  const now = nowISO();
+
+  if (mode === 'replace') {
+    const tagByLower = new Map();
+    const tagIdRemap = new Map();
+    const restoredTags = [];
+
+    for (const rawTag of parsed.tags || []) {
+      const name = String(rawTag?.name ?? '').trim();
+      if (!name) continue;
+      const lower = name.toLowerCase();
+      let tag = tagByLower.get(lower);
+      if (!tag) {
+        tag = {
+          id: rawTag.id || generateUUID(),
+          name,
+          is_pinned: rawTag.is_pinned ? 1 : 0,
+        };
+        tagByLower.set(lower, tag);
+        restoredTags.push(tag);
+      }
+      if (rawTag.id) {
+        tagIdRemap.set(rawTag.id, tag.id);
+      }
+    }
+
+    const bookIdRemap = new Map();
+    const restoredBooks = [];
+    for (const rawBook of parsed.books || []) {
+      if (!rawBook?.title) continue;
+      const newId = rawBook.id || generateUUID();
+      if (rawBook.id) bookIdRemap.set(rawBook.id, newId);
+      restoredBooks.push({
+        ...rawBook,
+        id: newId,
+        updated_at: rawBook.updated_at || now,
+      });
+    }
+
+    const validBookIds = new Set(restoredBooks.map((b) => b.id));
+    const validTagIds = new Set(restoredTags.map((t) => t.id));
+    const tagIdsByBook = new Map();
+    const restoredBookTags = [];
+    const seenPairs = new Set();
+
+    for (const bt of parsed.bookTags || []) {
+      const bId = bookIdRemap.get(bt.book_id) || bt.book_id;
+      const tId = tagIdRemap.get(bt.tag_id) || bt.tag_id;
+      if (!validBookIds.has(bId) || !validTagIds.has(tId)) continue;
+      const key = `${bId}::${tId}`;
+      if (seenPairs.has(key)) continue;
+      seenPairs.add(key);
+      restoredBookTags.push({ book_id: bId, tag_id: tId });
+      if (!tagIdsByBook.has(bId)) tagIdsByBook.set(bId, []);
+      tagIdsByBook.get(bId).push(tId);
+    }
+
+    const syncOps = [];
+    for (const oldBookId of state.books.keys()) {
+      syncOps.push(makeSyncOp('delete_book', { id: oldBookId }));
+    }
+    for (const oldTagId of state.tags.keys()) {
+      syncOps.push(makeSyncOp('delete_tag', { id: oldTagId }));
+    }
+    for (const tag of restoredTags) {
+      syncOps.push(makeSyncOp('upsert_tag', tag));
+    }
+    for (const book of restoredBooks) {
+      syncOps.push(makeSyncOp('upsert_book', book));
+      const tagIds = tagIdsByBook.get(book.id);
+      if (tagIds?.length) {
+        syncOps.push(makeSyncOp('set_book_tags', { book_id: book.id, tag_ids: tagIds }));
+      }
+    }
+
+    await db.replaceAllAndQueueSync({
+      books: restoredBooks,
+      tags: restoredTags,
+      bookTags: restoredBookTags,
+      syncOps,
+    });
+
+    if (Array.isArray(parsed.autolists)) {
+      state.autolists = parsed.autolists;
+      await db.setMeta('autolists', state.autolists);
+    }
+
+    await reloadFromDB();
+    triggerLocalMutation();
+
+    return {
+      addedCount: restoredBooks.length,
+      skippedCount: 0,
+      replaced: true,
+    };
+  }
+
+  // Merge mode
+  const tagByLower = new Map();
+  for (const existing of state.tags.values()) {
+    tagByLower.set(existing.name.trim().toLowerCase(), existing);
+  }
+
+  const tagIdRemap = new Map();
+  const tagsToPut = [];
+  for (const rawTag of parsed.tags || []) {
+    const name = String(rawTag?.name ?? '').trim();
+    if (!name) continue;
+    const lower = name.toLowerCase();
+    const existing = tagByLower.get(lower);
+    if (existing) {
+      if (rawTag.id) tagIdRemap.set(rawTag.id, existing.id);
+    } else {
+      const created = {
+        id:
+          rawTag.id && !state.tags.has(rawTag.id) ? rawTag.id : generateUUID(),
+        name,
+        is_pinned: rawTag.is_pinned ? 1 : 0,
+      };
+      tagByLower.set(lower, created);
+      tagsToPut.push(created);
+      if (rawTag.id) tagIdRemap.set(rawTag.id, created.id);
+    }
+  }
+
+  const existingIds = new Set(state.books.keys());
+  const existingIsbns = new Set();
+  const existingTitleAuthor = new Set();
+  for (const b of state.books.values()) {
+    if (b.isbn) existingIsbns.add(normalizeIsbn(b.isbn));
+    existingTitleAuthor.add(
+      `${b.title.trim().toLowerCase()}::${b.author.trim().toLowerCase()}`
+    );
+  }
+
+  const rawBookTagMap = new Map();
+  for (const bt of parsed.bookTags || []) {
+    const mappedTagId = tagIdRemap.get(bt.tag_id) || bt.tag_id;
+    if (!rawBookTagMap.has(bt.book_id)) rawBookTagMap.set(bt.book_id, new Set());
+    rawBookTagMap.get(bt.book_id).add(mappedTagId);
+  }
+
+  const booksToPut = [];
+  const bookTagsToPut = [];
+  const syncOps = tagsToPut.map((t) => makeSyncOp('upsert_tag', t));
+  let skippedCount = 0;
+
+  for (const rawBook of parsed.books || []) {
+    const normIsbn = rawBook.isbn ? normalizeIsbn(rawBook.isbn) : '';
+    const taKey = `${String(rawBook.title ?? '').trim().toLowerCase()}::${String(rawBook.author ?? '').trim().toLowerCase()}`;
+
+    if (
+      (rawBook.id && existingIds.has(rawBook.id)) ||
+      (normIsbn && existingIsbns.has(normIsbn)) ||
+      (taKey !== '::' && existingTitleAuthor.has(taKey))
+    ) {
+      skippedCount += 1;
+      continue;
+    }
+
+    const finalId =
+      rawBook.id && !existingIds.has(rawBook.id) ? rawBook.id : generateUUID();
+    const book = {
+      ...rawBook,
+      id: finalId,
+      updated_at: rawBook.updated_at || now,
+    };
+    booksToPut.push(book);
+    existingIds.add(finalId);
+    if (normIsbn) existingIsbns.add(normIsbn);
+    if (taKey !== '::') existingTitleAuthor.add(taKey);
+
+    syncOps.push(makeSyncOp('upsert_book', book));
+
+    const tagSet = rawBook.id ? rawBookTagMap.get(rawBook.id) : null;
+    if (tagSet?.size) {
+      const tagIds = [...tagSet];
+      for (const tid of tagIds) {
+        bookTagsToPut.push({ book_id: finalId, tag_id: tid });
+      }
+      syncOps.push(makeSyncOp('set_book_tags', { book_id: finalId, tag_ids: tagIds }));
+    }
+  }
+
+  if (booksToPut.length > 0 || tagsToPut.length > 0) {
+    await db.bulkImport({
+      books: booksToPut,
+      tags: tagsToPut,
+      bookTags: bookTagsToPut,
+      syncOps,
+    });
+  }
+
+  if (Array.isArray(parsed.autolists)) {
+    const existingListIds = new Set(state.autolists.map((a) => a.id));
+    const additions = parsed.autolists.filter((a) => a?.id && !existingListIds.has(a.id));
+    if (additions.length > 0) {
+      state.autolists = [...state.autolists, ...additions];
+      await db.setMeta('autolists', state.autolists);
+    }
+  }
+
+  if (booksToPut.length > 0 || tagsToPut.length > 0) {
+    await reloadFromDB();
+    triggerLocalMutation();
+  }
+
+  return {
+    addedCount: booksToPut.length,
+    skippedCount,
+    replaced: false,
+  };
+}

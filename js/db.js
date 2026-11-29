@@ -317,3 +317,80 @@ export async function replaceAllFromSnapshot({ books = [], tags = [], bookTags =
 
   await txDone(tx);
 }
+
+export async function bulkImport({ books = [], tags = [], bookTags = [], syncOps = [] }) {
+  const db = await openDB();
+  const stores = syncOps.length
+    ? ['books', 'tags', 'book_tags', 'sync_queue']
+    : ['books', 'tags', 'book_tags'];
+  const tx = db.transaction(stores, 'readwrite');
+  const bookStore = tx.objectStore('books');
+  const tagStore = tx.objectStore('tags');
+  const btStore = tx.objectStore('book_tags');
+
+  for (const tag of tags) {
+    tagStore.put(tag);
+  }
+  for (const book of books) {
+    bookStore.put(book);
+  }
+  for (const bt of bookTags) {
+    btStore.put({
+      key: `${bt.book_id}::${bt.tag_id}`,
+      book_id: bt.book_id,
+      tag_id: bt.tag_id,
+    });
+  }
+
+  if (syncOps.length) {
+    const sq = tx.objectStore('sync_queue');
+    for (const op of syncOps) {
+      sq.add(op);
+    }
+  }
+
+  await txDone(tx);
+}
+
+export async function replaceAllAndQueueSync({
+  books = [],
+  tags = [],
+  bookTags = [],
+  syncOps = [],
+}) {
+  const db = await openDB();
+  const stores = syncOps.length
+    ? ['books', 'tags', 'book_tags', 'sync_queue']
+    : ['books', 'tags', 'book_tags'];
+  const tx = db.transaction(stores, 'readwrite');
+  const bookStore = tx.objectStore('books');
+  const tagStore = tx.objectStore('tags');
+  const btStore = tx.objectStore('book_tags');
+
+  bookStore.clear();
+  tagStore.clear();
+  btStore.clear();
+
+  for (const tag of tags) {
+    tagStore.put(tag);
+  }
+  for (const book of books) {
+    bookStore.put(book);
+  }
+  for (const bt of bookTags) {
+    btStore.put({
+      key: `${bt.book_id}::${bt.tag_id}`,
+      book_id: bt.book_id,
+      tag_id: bt.tag_id,
+    });
+  }
+
+  if (syncOps.length) {
+    const sq = tx.objectStore('sync_queue');
+    for (const op of syncOps) {
+      sq.add(op);
+    }
+  }
+
+  await txDone(tx);
+}

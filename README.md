@@ -36,7 +36,8 @@ Dan's Library runs completely in the browser with **zero build tools**, **zero f
 - **Paint Mode:** Select a tag or shelf location once in the sidebar and click/tap book covers in rapid succession to apply it.
 - **Pocket Check & Wishlist Links:** Searching or scanning an existing ISBN/title highlights whether it is `IN LIBRARY` (with shelf/edition info) or `ON READING LIST` (with 1-tap `Mark Owned`). Wishlist items include external search links by `title + author` for **uk.bookshop.org**, **AbeBooks UK**, **World of Books**, **eBay UK**, and **Libraries NI Catalogue**.
 - **Cover Chooser:** Automatically fetches edition covers and provides discreet cover actions to re-fetch or pick from alternative editions.
-- **Share & Backup:** Share individual books or filtered lists/autolists via System Share, WhatsApp, SMS, Email, or Clipboard, and export full library backups to JSON from **Settings**.
+- **Bulk Import, Backup & Cover Enrichment:** Import Libib CSV exports (mapping ratings, statuses, dates, tags, reviews, page counts, and series groups with duplicate detection) or restore native JSON backups (**Merge** or **Replace**). Includes a paced (~1 req/sec) background enrichment queue to fetch missing covers and edition metadata with an unmatched review list.
+- **Share & Backup:** Share individual books or filtered lists/autolists via System Share, WhatsApp, SMS, Email, or Clipboard, and export or restore full library JSON backups from **Settings**.
 - **Desktop Keyboard Shortcuts:** `/` (focus search), `r` (toggle `Reading`), `f` (mark `Read`), `t` (quick-tag popover), `Esc` (close modal/drawer or exit Paint Mode), plus Covers Grid and Dense Table view toggles.
 
 ---
@@ -85,6 +86,7 @@ Open your hosted URL in Safari → **Share** → **Add to Home Screen**. Check *
     ├── state.js                # Reactive store, filtering, sorting, actions
     ├── sync.js                 # Turso HTTP /v2/pipeline sync & schema migration
     ├── crypto.js               # PBKDF2 + AES-GCM credential vault
+    ├── importer.js             # Libib CSV/JSON parser & paced cover enrichment
     ├── metadata.js             # Open Library & Google Books lookups + covers
     ├── scanner.js              # getUserMedia + ZXing WASM barcode & photo scan
     ├── autolists.js            # Rule-based smart list evaluator
