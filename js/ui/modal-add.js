@@ -13,6 +13,9 @@ import {
   playScanBeep,
   saveCameraId,
   scanImageFile,
+  setScannerAutoFocus,
+  setScannerFocusDistance,
+  setScannerZoom,
   startScanner,
   stopScanner,
 } from '../scanner.js';
@@ -41,6 +44,7 @@ let modalState = {
     cameraStatus: 'Camera stopped',
     cameraTone: 'idle',
     baseCameraStatus: 'Camera stopped',
+    cameraCaps: null,
     devices: [],
     selectedDeviceId: getSavedCameraId(),
   },
@@ -84,6 +88,7 @@ export function openAddModal(initialTab = 'manual', options = {}) {
       cameraStatus: 'Camera stopped',
       cameraTone: 'idle',
       baseCameraStatus: 'Camera stopped',
+      cameraCaps: null,
       devices: modalState.scan.devices || [],
       selectedDeviceId: getSavedCameraId(),
     },
@@ -268,6 +273,76 @@ function handleDetectedCode(rawCode) {
   });
 }
 
+function renderCameraControls(caps) {
+  const box = document.getElementById('scanner-camera-controls');
+  if (!box) return;
+  if (!caps) {
+    box.hidden = true;
+    box.innerHTML = '';
+    return;
+  }
+
+  const hw = caps.hardwareZoom;
+  const zoomMin = hw ? hw.min : 1;
+  const zoomMax = hw ? hw.max : 3;
+  const zoomStep = hw ? hw.step : 0.25;
+  const zoomVal = hw ? hw.value : caps.digitalZoom || 1;
+  const fd = caps.focusDistance;
+
+  box.hidden = false;
+  box.innerHTML = `
+    <div class="scanner-control-row">
+      <label for="scanner-zoom-range">Zoom${hw ? '' : ' (Crop)'}</label>
+      <input
+        type="range"
+        id="scanner-zoom-range"
+        min="${zoomMin}"
+        max="${zoomMax}"
+        step="${zoomStep}"
+        value="${zoomVal}"
+      >
+      <span class="mono scanner-control-val" id="scanner-zoom-val">${Number(zoomVal).toFixed(1)}×</span>
+    </div>
+    ${
+      fd
+        ? `
+      <div class="scanner-control-row">
+        <label for="scanner-focus-range">Focus (Near ↔ Far)</label>
+        <input
+          type="range"
+          id="scanner-focus-range"
+          min="${fd.min}"
+          max="${fd.max}"
+          step="${fd.step}"
+          value="${fd.value}"
+        >
+        <button type="button" class="btn btn-ghost btn-sm" id="scanner-autofocus-btn">Auto</button>
+      </div>
+    `
+        : ''
+    }
+    <div class="scanner-tip">
+      Fixed-focus webcam? Hold the book 30–50 cm back where text looks sharpest and slide Zoom up.
+    </div>
+  `;
+
+  const zoomInput = box.querySelector('#scanner-zoom-range');
+  const zoomReadout = box.querySelector('#scanner-zoom-val');
+  zoomInput?.addEventListener('input', () => {
+    const val = Number(zoomInput.value);
+    if (zoomReadout) zoomReadout.textContent = `${val.toFixed(1)}×`;
+    setScannerZoom(val);
+  });
+
+  box.querySelector('#scanner-focus-range')?.addEventListener('input', (e) => {
+    setScannerFocusDistance(Number(e.target.value));
+  });
+
+  box.querySelector('#scanner-autofocus-btn')?.addEventListener('click', () => {
+    setScannerAutoFocus();
+  });
+}
+
 async function beginCameraScan() {
   const videoEl = document.getElementById('scanner-video');
   const toggleBtn = document.getElementById('scanner-toggle-btn');
@@ -288,6 +363,10 @@ async function beginCameraScan() {
         const sel = document.getElementById('scanner-camera-select');
         if (sel) renderCameraOptions(sel, devices, modalState.scan.selectedDeviceId);
       },
+      onCapabilities: (caps) => {
+        modalState.scan.cameraCaps = caps;
+        renderCameraControls(caps);
+      },
       onActiveChange: (active) => {
         const curBtn = document.getElementById('scanner-toggle-btn');
         if (curBtn) curBtn.textContent = active ? 'Stop Camera' : 'Start Camera';
@@ -297,6 +376,8 @@ async function beginCameraScan() {
       },
     });
   } catch (err) {
+    modalState.scan.cameraCaps = null;
+    renderCameraControls(null);
     updateScannerStatusUi(err?.message || 'Camera failed to start', 'error');
     if (toggleBtn) toggleBtn.textContent = 'Start Camera';
   }
@@ -499,6 +580,8 @@ function renderScanBody() {
           <option value="">Auto (Default Camera)</option>
         </select>
       </div>
+
+      <div id="scanner-camera-controls" class="scanner-camera-controls" hidden></div>
 
       <form id="scan-isbn-form" style="display:flex;gap:8px;">
         <input
@@ -804,6 +887,7 @@ export function renderModal() {
         stopScanner();
         modalState.scan.cameraStatus = 'Camera stopped';
         modalState.scan.cameraTone = 'idle';
+        modalState.scan.cameraCaps = null;
       }
       modalState.tab = nextTab;
       renderModal();
@@ -831,11 +915,15 @@ export function renderModal() {
       });
     }
 
+    renderCameraControls(modalState.scan.cameraCaps);
+
     mount.querySelector('#scanner-toggle-btn')?.addEventListener('click', async () => {
       if (isScannerRunning()) {
         clearTimeout(scanDetectedTimer);
         scanDetectedTimer = null;
         await stopScanner();
+        modalState.scan.cameraCaps = null;
+        renderCameraControls(null);
         updateScannerStatusUi('Camera stopped', 'idle');
         const btn = document.getElementById('scanner-toggle-btn');
         if (btn) btn.textContent = 'Start Camera';
