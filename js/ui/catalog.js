@@ -29,6 +29,7 @@ const STATUS_ACTIONS = [
   { key: 'unread', label: 'Unread' },
   { key: 'reading', label: 'Reading' },
   { key: 'read', label: 'Read' },
+  { key: 'abandoned', label: 'Abandoned' },
 ];
 
 function renderMobileStatusSelect(book) {
@@ -44,6 +45,7 @@ function renderMobileStatusSelect(book) {
         <option value="unread" ${book.status === 'unread' ? 'selected' : ''}>Unread</option>
         <option value="reading" ${book.status === 'reading' ? 'selected' : ''}>Reading</option>
         <option value="read" ${book.status === 'read' ? 'selected' : ''}>Read</option>
+        <option value="abandoned" ${book.status === 'abandoned' ? 'selected' : ''}>Abandoned</option>
       </select>
     </div>
   `;

@@ -597,6 +597,7 @@ function renderManualBody() {
               <option value="reading">Currently Reading</option>
               <option value="read">Read</option>
               <option value="wishlist">Wishlist (Reading List)</option>
+              <option value="abandoned">Abandoned</option>
             </select>
           </div>
 

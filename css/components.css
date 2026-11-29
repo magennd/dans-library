@@ -191,6 +191,71 @@
     max-width: 100%;
     padding: 0 12px 10px;
   }
+
+  .mobile-sort-wrap {
+    position: relative;
+    flex-shrink: 0;
+  }
+
+  .mobile-sort-popover {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 6px);
+    width: 244px;
+    z-index: 50;
+    background-color: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+  }
+
+  .mobile-sort-section {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .mobile-display-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+
+  .mobile-sort-list {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .mobile-sort-option {
+    width: 100%;
+    min-height: 40px;
+    padding: 7px 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid transparent;
+    color: var(--text-secondary);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    text-align: left;
+    font-size: 0.875rem;
+  }
+
+  .mobile-sort-option:hover {
+    background-color: var(--bg-surface);
+    color: var(--text-primary);
+  }
+
+  .mobile-sort-option.active {
+    background-color: var(--accent-primary-bg);
+    border-color: var(--accent-primary);
+    color: var(--text-primary);
+    font-weight: 600;
+  }
 }
 
 .search-input::-webkit-search-cancel-button {
@@ -835,10 +900,10 @@
   border-color: var(--text-secondary);
 }
 
-/* ==================== 4-ICON DIRECT STATUS BAR ==================== */
+/* ==================== 5-ICON DIRECT STATUS BAR ==================== */
 .status-bar {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   border-top: 1px solid var(--border-subtle);
   background-color: rgba(0, 0, 0, 0.14);
 }
@@ -880,6 +945,11 @@
 .status-icon-btn[data-status="read"].active {
   color: var(--status-read);
   background-color: var(--status-read-bg);
+}
+
+.status-icon-btn[data-status="abandoned"].active {
+  color: var(--status-abandoned);
+  background-color: var(--status-abandoned-bg);
 }
 
 /* ==================== DENSE TABLE VIEW ==================== */
@@ -1081,8 +1151,8 @@
 
 .drawer-status-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 6px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
 }
 
 .drawer-status-btn {
@@ -1091,12 +1161,13 @@
   align-items: center;
   justify-content: center;
   gap: 4px;
-  padding: 8px 4px;
+  padding: 8px 2px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
   background-color: var(--bg-elevated);
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 11px;
+  min-width: 0;
 }
 
 .drawer-status-btn:hover {
@@ -1126,6 +1197,12 @@
   border-color: var(--status-read);
   background-color: var(--status-read-bg);
   color: var(--status-read);
+}
+
+.drawer-status-btn[data-status="abandoned"].active {
+  border-color: var(--status-abandoned);
+  background-color: var(--status-abandoned-bg);
+  color: var(--status-abandoned);
 }
 
 .field-grid {
@@ -1435,6 +1512,10 @@
 
 .mobile-status-wrap[data-status="read"] .mobile-status-dot {
   background-color: var(--status-read);
+}
+
+.mobile-status-wrap[data-status="abandoned"] .mobile-status-dot {
+  background-color: var(--status-abandoned);
 }
 
 .mobile-status-select {

@@ -122,7 +122,7 @@
   }
 
   .top-bar-inner {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     width: 100%;
     max-width: 100%;
     padding: 8px 12px;
@@ -130,29 +130,12 @@
   }
 
   #mobile-menu-btn {
-    order: 1;
     flex-shrink: 0;
   }
 
   .search-field-wrap {
-    order: 2;
     flex: 1 1 0;
     min-width: 0;
-  }
-
-  .top-bar-controls {
-    order: 3;
-    flex: 1 0 100%;
-    width: 100%;
-    min-width: 0;
-    justify-content: space-between;
-    gap: 8px;
-  }
-
-  .top-bar-controls .select-control {
-    flex: 1 1 0;
-    min-width: 0;
-    max-width: 100%;
   }
 
   .workspace-inner {

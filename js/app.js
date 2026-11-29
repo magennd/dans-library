@@ -21,7 +21,7 @@ import {
 import { debounce } from './utils.js';
 import { renderCatalog } from './ui/catalog.js';
 import { renderDrawer } from './ui/drawer.js';
-import { iconGrid, iconList, iconMenu, iconSearch, iconSettings } from './ui/icons.js';
+import { iconGrid, iconList, iconMenu, iconSearch, iconSettings, iconSort } from './ui/icons.js';
 import { closeModal, isModalOpen, openAddModal } from './ui/modal-add.js';
 import { closeAutolistModal, isAutolistModalOpen, openAutolistModal } from './ui/modal-autolist.js';
 import { closeCoverPicker, isCoverPickerOpen } from './ui/modal-cover-picker.js';
@@ -37,9 +37,102 @@ import { renderReadingStrip } from './ui/reading-strip.js';
 import { closeMobileSidebar, openMobileSidebar, renderSidebar } from './ui/sidebar.js';
 import { closeTagPopover, isTagPopoverOpen, openTagPopover } from './ui/tag-popover.js';
 
+const SORT_OPTIONS = [
+  { value: 'recent', label: 'Recently Added' },
+  { value: 'title', label: 'Title (A–Z)' },
+  { value: 'author', label: 'Author (A–Z)' },
+  { value: 'year', label: 'Edition Year' },
+  { value: 'rating', label: 'Highest Rated' },
+];
+
+let mobileSortOpen = false;
+
+function closeMobileSortPopover() {
+  mobileSortOpen = false;
+  const pop = document.getElementById('mobile-sort-popover');
+  const btn = document.getElementById('mobile-sort-menu-btn');
+  if (pop) pop.hidden = true;
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+}
+
+function renderMobileSortPopover() {
+  const pop = document.getElementById('mobile-sort-popover');
+  const btn = document.getElementById('mobile-sort-menu-btn');
+  if (!pop) return;
+
+  if (!mobileSortOpen) {
+    pop.hidden = true;
+    btn?.setAttribute('aria-expanded', 'false');
+    return;
+  }
+
+  pop.hidden = false;
+  btn?.setAttribute('aria-expanded', 'true');
+  pop.innerHTML = `
+    <div class="mobile-sort-section">
+      <span class="micro-label">Display</span>
+      <div class="mobile-display-grid">
+        <button
+          type="button"
+          class="btn btn-sm ${state.view === 'grid' ? 'btn-primary' : 'btn-secondary'}"
+          data-mobile-view="grid"
+        >
+          ${iconGrid(14)}
+          <span>Covers</span>
+        </button>
+        <button
+          type="button"
+          class="btn btn-sm ${state.view === 'list' ? 'btn-primary' : 'btn-secondary'}"
+          data-mobile-view="list"
+        >
+          ${iconList(14)}
+          <span>List</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="mobile-sort-section">
+      <span class="micro-label">Sort Order</span>
+      <div class="mobile-sort-list">
+        ${SORT_OPTIONS.map(
+          (opt) => `
+          <button
+            type="button"
+            class="mobile-sort-option ${state.sort === opt.value ? 'active' : ''}"
+            data-mobile-sort="${opt.value}"
+            role="menuitemradio"
+            aria-checked="${state.sort === opt.value ? 'true' : 'false'}"
+          >
+            <span>${opt.label}</span>
+            ${state.sort === opt.value ? '<span class="mono" style="font-size:11px;">✓</span>' : ''}
+          </button>
+        `
+        ).join('')}
+      </div>
+    </div>
+  `;
+
+  pop.querySelectorAll('[data-mobile-view]').forEach((vBtn) => {
+    vBtn.addEventListener('click', () => {
+      setView(vBtn.dataset.mobileView);
+      closeMobileSortPopover();
+    });
+  });
+
+  pop.querySelectorAll('[data-mobile-sort]').forEach((sBtn) => {
+    sBtn.addEventListener('click', () => {
+      setSort(sBtn.dataset.mobileSort);
+      closeMobileSortPopover();
+    });
+  });
+}
+
 function renderTopBarIconsAndControls() {
   const menuBtn = document.getElementById('mobile-menu-btn');
   if (menuBtn) menuBtn.innerHTML = iconMenu(18);
+
+  const mobileSortBtn = document.getElementById('mobile-sort-menu-btn');
+  if (mobileSortBtn) mobileSortBtn.innerHTML = iconSort(17);
 
   const searchIcon = document.querySelector('.search-icon');
   if (searchIcon) searchIcon.innerHTML = iconSearch(15);
@@ -71,6 +164,8 @@ function renderTopBarIconsAndControls() {
   if (clearBtn) {
     clearBtn.hidden = !state.filter.search;
   }
+
+  renderMobileSortPopover();
 }
 
 function renderAll() {
@@ -124,14 +219,23 @@ function wireControls() {
   document.getElementById('view-list-btn')?.addEventListener('click', () => setView('list'));
   document.getElementById('top-settings-btn')?.addEventListener('click', openSettingsModal);
 
+  document.getElementById('mobile-sort-menu-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    mobileSortOpen = !mobileSortOpen;
+    renderMobileSortPopover();
+  });
+
   document.getElementById('add-scan-btn')?.addEventListener('click', () => openAddModal('manual'));
   document.getElementById('mobile-scan-btn')?.addEventListener('click', () =>
     openAddModal('scan', { autoStartCamera: true })
   );
   document.getElementById('mobile-add-btn')?.addEventListener('click', () => openAddModal('manual'));
 
-  // Close quick-tag popover on outside click
+  // Close quick-tag & mobile sort popovers on outside click
   document.addEventListener('click', (e) => {
+    if (mobileSortOpen && !e.target.closest('.mobile-sort-wrap')) {
+      closeMobileSortPopover();
+    }
     if (!isTagPopoverOpen()) return;
     if (e.target.closest('.tag-popover') || e.target.closest('[data-quick-tag]')) return;
     closeTagPopover();
@@ -147,6 +251,10 @@ function wireControls() {
       e.target?.isContentEditable;
 
     if (e.key === 'Escape') {
+      if (mobileSortOpen) {
+        closeMobileSortPopover();
+        return;
+      }
       if (isTagPopoverOpen()) {
         closeTagPopover();
         return;

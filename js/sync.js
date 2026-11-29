@@ -9,29 +9,31 @@ import {
 import * as db from './db.js';
 import { reloadFromDB } from './state.js';
 
+function booksTableSql(tableName = 'books') {
+  return `CREATE TABLE IF NOT EXISTS ${tableName} (
+    id TEXT PRIMARY KEY,
+    isbn TEXT,
+    title TEXT NOT NULL,
+    author TEXT NOT NULL DEFAULT '',
+    edition_year INTEGER,
+    publisher TEXT,
+    cover_url TEXT,
+    status TEXT NOT NULL DEFAULT 'unread'
+      CHECK (status IN ('wishlist', 'unread', 'reading', 'read', 'abandoned')),
+    shelf_location TEXT DEFAULT '',
+    recommended_by TEXT DEFAULT '',
+    recommendation_notes TEXT DEFAULT '',
+    notebook_ref TEXT DEFAULT '',
+    started_date TEXT,
+    finished_date TEXT,
+    extra_meta TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`;
+}
+
 const SCHEMA_STATEMENTS = [
-  {
-    sql: `CREATE TABLE IF NOT EXISTS books (
-      id TEXT PRIMARY KEY,
-      isbn TEXT,
-      title TEXT NOT NULL,
-      author TEXT NOT NULL DEFAULT '',
-      edition_year INTEGER,
-      publisher TEXT,
-      cover_url TEXT,
-      status TEXT NOT NULL DEFAULT 'unread'
-        CHECK (status IN ('wishlist', 'unread', 'reading', 'read')),
-      shelf_location TEXT DEFAULT '',
-      recommended_by TEXT DEFAULT '',
-      recommendation_notes TEXT DEFAULT '',
-      notebook_ref TEXT DEFAULT '',
-      started_date TEXT,
-      finished_date TEXT,
-      extra_meta TEXT NOT NULL DEFAULT '{}',
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    )`,
-  },
+  { sql: booksTableSql('books') },
   {
     sql: `CREATE TABLE IF NOT EXISTS tags (
       id TEXT PRIMARY KEY,
@@ -209,6 +211,27 @@ export async function executePipeline(credentials, statements) {
 
 export async function ensureRemoteSchema(credentials) {
   await executePipeline(credentials, SCHEMA_STATEMENTS);
+
+  const [tableMetaRes] = await executePipeline(credentials, [
+    { sql: "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'books'" },
+  ]);
+  const ddl = String(rowsToObjects(tableMetaRes)[0]?.sql || '');
+  if (ddl && !ddl.includes("'abandoned'")) {
+    const cols =
+      'id, isbn, title, author, edition_year, publisher, cover_url, status, shelf_location, recommended_by, recommendation_notes, notebook_ref, started_date, finished_date, extra_meta, created_at, updated_at';
+    await executePipeline(credentials, [
+      { sql: 'PRAGMA foreign_keys = OFF' },
+      { sql: 'BEGIN IMMEDIATE' },
+      { sql: booksTableSql('books_new') },
+      { sql: `INSERT INTO books_new (${cols}) SELECT ${cols} FROM books` },
+      { sql: 'DROP TABLE books' },
+      { sql: 'ALTER TABLE books_new RENAME TO books' },
+      { sql: 'CREATE INDEX IF NOT EXISTS idx_books_status ON books(status)' },
+      { sql: 'CREATE INDEX IF NOT EXISTS idx_books_isbn ON books(isbn)' },
+      { sql: 'COMMIT' },
+      { sql: 'PRAGMA foreign_keys = ON' },
+    ]);
+  }
 }
 
 function bookArgs(book) {

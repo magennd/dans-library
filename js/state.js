@@ -17,13 +17,14 @@ import {
 } from './utils.js';
 
 const VIEW_STORAGE_KEY = 'dans_library_view';
-const VALID_STATUSES = new Set(['wishlist', 'unread', 'reading', 'read']);
+const VALID_STATUSES = new Set(['wishlist', 'unread', 'reading', 'read', 'abandoned']);
 
 const STATUS_LABELS = {
   wishlist: 'Wishlist',
   unread: 'Unread',
   reading: 'Currently Reading',
   read: 'Read',
+  abandoned: 'Abandoned',
 };
 
 const listeners = new Set();
@@ -691,7 +692,7 @@ export async function loadSampleBooks() {
 /* ==================== DERIVED SELECTORS ==================== */
 
 export function getStatusCounts() {
-  const counts = { all: 0, reading: 0, unread: 0, read: 0, wishlist: 0 };
+  const counts = { all: 0, reading: 0, unread: 0, read: 0, wishlist: 0, abandoned: 0 };
   for (const book of state.books.values()) {
     counts.all += 1;
     if (book.status in counts) counts[book.status] += 1;

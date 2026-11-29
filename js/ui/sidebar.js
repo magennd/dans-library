@@ -10,7 +10,7 @@ import {
 } from '../state.js';
 import { getSyncState } from '../sync.js';
 import { escHtml } from '../utils.js';
-import { iconBrush, iconCloud, iconLock, iconPin, iconPlus, iconSliders, iconTag } from './icons.js';
+import { iconBrush, iconLock, iconPin, iconPlus, iconSettings, iconSliders, iconTag } from './icons.js';
 
 const STATUS_ITEMS = [
   { key: 'all', label: 'All Books', dot: '#b4b2aa' },
@@ -18,6 +18,7 @@ const STATUS_ITEMS = [
   { key: 'unread', label: 'Unread', dot: 'var(--status-unread)' },
   { key: 'read', label: 'Read', dot: 'var(--status-read)' },
   { key: 'wishlist', label: 'Wishlist', dot: 'var(--status-wishlist)' },
+  { key: 'abandoned', label: 'Abandoned', dot: 'var(--status-abandoned)' },
 ];
 
 export function closeMobileSidebar() {
@@ -193,37 +194,32 @@ export function renderSidebar(callbacks = {}) {
       ${(() => {
         const sync = getSyncState();
         let dotColor = 'var(--text-muted)';
-        let leftText = 'Local Only';
-        let rightText = 'Connect Turso';
-        let icon = iconCloud(14);
+        let rightText = 'Local Only';
+        let icon = iconSettings(14);
 
         if (sync.status === 'locked') {
           dotColor = 'var(--status-wishlist)';
-          leftText = 'Vault Locked';
-          rightText = sync.pendingCount ? `${sync.pendingCount} pending` : 'Unlock';
+          rightText = sync.pendingCount ? `Locked (${sync.pendingCount})` : 'Locked';
           icon = iconLock(13);
         } else if (sync.status === 'syncing') {
           dotColor = 'var(--status-reading)';
-          leftText = 'Syncing…';
-          rightText = sync.host || 'Turso';
+          rightText = 'Syncing…';
         } else if (sync.status === 'error') {
           dotColor = 'var(--accent-danger)';
-          leftText = 'Sync Issue';
-          rightText = sync.pendingCount ? `${sync.pendingCount} pending` : 'Details';
+          rightText = sync.pendingCount ? `Issue (${sync.pendingCount})` : 'Sync Issue';
         } else if (sync.status === 'idle') {
           dotColor = 'var(--status-read)';
-          leftText = 'Synced';
-          rightText = sync.pendingCount ? `${sync.pendingCount} pending` : (sync.host ? sync.host.split('.')[0] : 'Turso');
+          rightText = sync.pendingCount ? `Synced (${sync.pendingCount})` : 'Synced';
         }
 
         return `
-          <button type="button" id="sidebar-sync-btn" class="sync-status-btn" title="Cloud Sync & Settings">
-            <span style="display:inline-flex;align-items:center;gap:6px;min-width:0;">
+          <button type="button" id="sidebar-sync-btn" class="sync-status-btn" title="Settings & Cloud Sync">
+            <span style="display:inline-flex;align-items:center;gap:6px;min-width:0;color:var(--text-secondary);">
               <span class="status-dot" style="background:${dotColor};"></span>
               ${icon}
-              <span>${escHtml(leftText)}</span>
+              <span>Settings</span>
             </span>
-            <span class="mono" style="font-size:11px;max-width:94px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+            <span class="mono" style="font-size:11px;max-width:104px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
               ${escHtml(rightText)}
             </span>
           </button>

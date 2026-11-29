@@ -86,6 +86,12 @@ export const iconSettings = (size = 16) =>
 export const iconLock = (size = 14) =>
   svg('<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>', size);
 
+export const iconSort = (size = 17) =>
+  svg('<path d="M8 6v12"/><path d="M4 14l4 4 4-4"/><path d="M16 18V6"/><path d="M12 10l4-4 4 4"/>', size);
+
+export const iconAbandoned = (size = 16) =>
+  svg('<circle cx="12" cy="12" r="9"/><line x1="8" y1="8" x2="16" y2="16"/>', size);
+
 export function statusIcon(status, size = 16) {
   switch (status) {
     case 'wishlist':
@@ -96,6 +102,8 @@ export function statusIcon(status, size = 16) {
       return iconBookOpen(size);
     case 'read':
       return iconCheckCircle(size);
+    case 'abandoned':
+      return iconAbandoned(size);
     default:
       return iconBookClosed(size);
   }

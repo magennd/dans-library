@@ -36,6 +36,7 @@ export const AUTOLIST_FIELDS = [
       { value: 'reading', label: 'Currently Reading' },
       { value: 'unread', label: 'Unread' },
       { value: 'wishlist', label: 'Wishlist' },
+      { value: 'abandoned', label: 'Abandoned' },
     ],
     ops: [
       { id: 'is', label: 'is' },

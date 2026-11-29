@@ -30,6 +30,8 @@
   --status-read-bg: rgba(52, 211, 153, 0.14);
   --status-wishlist: #fbbf24;  /* Warm amber — reading list / wanted */
   --status-wishlist-bg: rgba(251, 191, 36, 0.14);
+  --status-abandoned: #fb7185; /* Muted rose — paused / DNF */
+  --status-abandoned-bg: rgba(251, 113, 133, 0.14);
 
   /* Typography */
   --font-display: 'Bree Serif', Georgia, serif;

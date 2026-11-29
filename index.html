@@ -76,7 +76,21 @@
             <kbd class="kbd-hint desktop-only" aria-hidden="true">/</kbd>
           </div>
 
-          <div class="top-bar-controls">
+          <div class="mobile-sort-wrap mobile-only">
+            <button
+              type="button"
+              id="mobile-sort-menu-btn"
+              class="icon-btn"
+              title="Sort & display"
+              aria-label="Sort and display options"
+              aria-haspopup="menu"
+              aria-expanded="false"
+              aria-controls="mobile-sort-popover"
+            ></button>
+            <div id="mobile-sort-popover" class="mobile-sort-popover" role="menu" hidden></div>
+          </div>
+
+          <div class="top-bar-controls desktop-only">
             <label class="sr-only" for="sort-select">Sort books by</label>
             <select id="sort-select" class="select-control" aria-label="Sort books">
               <option value="recent">Recently Added</option>

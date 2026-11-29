@@ -46,6 +46,7 @@ const STATUS_OPTS = [
   { key: 'unread', label: 'Unread' },
   { key: 'reading', label: 'Reading' },
   { key: 'read', label: 'Read' },
+  { key: 'abandoned', label: 'Abandoned' },
 ];
 
 let metadataOpen = false;

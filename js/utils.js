@@ -212,8 +212,8 @@ export function buildShareListMessage(
 }
 
 export function buildWishlistLinks(book) {
-  const isbn = normalizeIsbn(book?.isbn);
-  const queryText = isbn || `${book?.title ?? ''} ${book?.author ?? ''}`.trim();
+  const titleAuthor = `${book?.title ?? ''} ${book?.author ?? ''}`.trim();
+  const queryText = titleAuthor || normalizeIsbn(book?.isbn);
   const encoded = encodeURIComponent(queryText);
 
   return [
