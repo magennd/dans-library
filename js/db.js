@@ -258,3 +258,62 @@ export async function setMeta(key, value) {
   tx.objectStore('meta').put({ key, value });
   await txDone(tx);
 }
+
+export async function getSyncQueue() {
+  const db = await openDB();
+  const tx = db.transaction(['sync_queue'], 'readonly');
+  const items = await reqToPromise(tx.objectStore('sync_queue').getAll());
+  await txDone(tx);
+  return items.sort((a, b) => (a.seq || 0) - (b.seq || 0));
+}
+
+export async function getSyncQueueCount() {
+  const db = await openDB();
+  const tx = db.transaction(['sync_queue'], 'readonly');
+  const count = await reqToPromise(tx.objectStore('sync_queue').count());
+  await txDone(tx);
+  return count;
+}
+
+export async function clearSyncQueueUpTo(maxSeq) {
+  const db = await openDB();
+  const tx = db.transaction(['sync_queue'], 'readwrite');
+  const store = tx.objectStore('sync_queue');
+  store.delete(IDBKeyRange.upperBound(maxSeq));
+  await txDone(tx);
+}
+
+export async function clearSyncQueue() {
+  const db = await openDB();
+  const tx = db.transaction(['sync_queue'], 'readwrite');
+  tx.objectStore('sync_queue').clear();
+  await txDone(tx);
+}
+
+export async function replaceAllFromSnapshot({ books = [], tags = [], bookTags = [] }) {
+  const db = await openDB();
+  const tx = db.transaction(['books', 'tags', 'book_tags'], 'readwrite');
+  const bookStore = tx.objectStore('books');
+  const tagStore = tx.objectStore('tags');
+  const btStore = tx.objectStore('book_tags');
+
+  bookStore.clear();
+  tagStore.clear();
+  btStore.clear();
+
+  for (const book of books) {
+    bookStore.put(book);
+  }
+  for (const tag of tags) {
+    tagStore.put(tag);
+  }
+  for (const bt of bookTags) {
+    btStore.put({
+      key: `${bt.book_id}::${bt.tag_id}`,
+      book_id: bt.book_id,
+      tag_id: bt.tag_id,
+    });
+  }
+
+  await txDone(tx);
+}

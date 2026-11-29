@@ -1713,3 +1713,57 @@
   gap: 4px;
   flex-shrink: 0;
 }
+
+/* ==================== SETTINGS MODAL & SYNC STATUS ==================== */
+.icon-btn.has-sync-alert {
+  position: relative;
+}
+
+.icon-btn.has-sync-alert::after {
+  content: '';
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--status-wishlist);
+}
+
+.settings-card {
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background-color: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.settings-meta-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.settings-feedback {
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  border: 1px solid var(--border-strong);
+}
+
+.settings-feedback--ok {
+  border-color: var(--status-read);
+  background-color: var(--status-read-bg);
+  color: var(--text-primary);
+}
+
+.settings-feedback--error {
+  border-color: var(--accent-danger);
+  background-color: var(--accent-danger-bg);
+  color: var(--accent-danger);
+}

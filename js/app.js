@@ -3,19 +3,33 @@ import {
   initState,
   setBookStatus,
   setFilter,
+  setOnLocalMutation,
   setSelectedBook,
   setSort,
   setView,
   state,
   subscribe,
 } from './state.js';
+import {
+  getSyncState,
+  initSync,
+  scheduleBackgroundSync,
+  subscribeSync,
+  syncNow,
+} from './sync.js';
 import { debounce } from './utils.js';
 import { renderCatalog } from './ui/catalog.js';
 import { renderDrawer } from './ui/drawer.js';
-import { iconGrid, iconList, iconMenu, iconSearch } from './ui/icons.js';
-import { closeModal, isModalOpen, openAddModal, openSettingsModal } from './ui/modal-add.js';
+import { iconGrid, iconList, iconMenu, iconSearch, iconSettings } from './ui/icons.js';
+import { closeModal, isModalOpen, openAddModal } from './ui/modal-add.js';
 import { closeAutolistModal, isAutolistModalOpen, openAutolistModal } from './ui/modal-autolist.js';
 import { closeCoverPicker, isCoverPickerOpen } from './ui/modal-cover-picker.js';
+import {
+  closeSettingsModal,
+  isSettingsModalOpen,
+  openSettingsModal,
+  renderSettingsModal,
+} from './ui/modal-settings.js';
 import { closeShareModal, isShareModalOpen } from './ui/modal-share.js';
 import { renderPaintBar } from './ui/paint-bar.js';
 import { renderReadingStrip } from './ui/reading-strip.js';
@@ -43,6 +57,13 @@ function renderTopBarIconsAndControls() {
   const sortSelect = document.getElementById('sort-select');
   if (sortSelect && sortSelect.value !== state.sort) {
     sortSelect.value = state.sort;
+  }
+
+  const settingsBtn = document.getElementById('top-settings-btn');
+  if (settingsBtn) {
+    settingsBtn.innerHTML = iconSettings(16);
+    const sync = getSyncState();
+    settingsBtn.classList.toggle('has-sync-alert', sync.status === 'locked' || sync.status === 'error');
   }
 
   const clearBtn = document.getElementById('search-clear-btn');
@@ -95,6 +116,7 @@ function wireControls() {
 
   document.getElementById('view-grid-btn')?.addEventListener('click', () => setView('grid'));
   document.getElementById('view-list-btn')?.addEventListener('click', () => setView('list'));
+  document.getElementById('top-settings-btn')?.addEventListener('click', openSettingsModal);
 
   document.getElementById('add-scan-btn')?.addEventListener('click', () => openAddModal('manual'));
   document.getElementById('mobile-scan-btn')?.addEventListener('click', () => openAddModal('scan'));
@@ -135,6 +157,10 @@ function wireControls() {
       }
       if (isModalOpen()) {
         closeModal();
+        return;
+      }
+      if (isSettingsModalOpen()) {
+        closeSettingsModal();
         return;
       }
       if (state.selectedBookId) {
@@ -183,9 +209,41 @@ function wireControls() {
 }
 
 async function boot() {
+  setOnLocalMutation(() => scheduleBackgroundSync());
   subscribe(renderAll);
+  subscribeSync(() => {
+    renderTopBarIconsAndControls();
+    renderSidebar({
+      onOpenSettings: openSettingsModal,
+      onOpenAutolist: openAutolistModal,
+    });
+    if (isSettingsModalOpen()) {
+      renderSettingsModal();
+    }
+  });
   wireControls();
   await initState();
+  await initSync();
+
+  window.addEventListener('online', () => {
+    syncNow().catch(() => {});
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      syncNow().catch(() => {});
+    }
+  });
+
+  if (
+    'serviceWorker' in navigator &&
+    (location.protocol === 'https:' ||
+      location.hostname === 'localhost' ||
+      location.hostname === '127.0.0.1')
+  ) {
+    navigator.serviceWorker.register('./sw.js').catch((err) => {
+      console.warn('Service worker registration skipped:', err);
+    });
+  }
 }
 
 boot().catch((err) => {

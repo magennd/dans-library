@@ -31,15 +31,6 @@ export function openAddModal(initialTab = 'manual') {
   }
 }
 
-export function openSettingsModal() {
-  modalState = {
-    open: true,
-    kind: 'settings',
-    tab: 'sync',
-  };
-  renderModal();
-}
-
 function renderAddTabs() {
   const tabs = [
     { id: 'scan', label: 'Scan Barcode' },
@@ -208,50 +199,11 @@ function renderAddBody() {
   `;
 }
 
-function renderSettingsModal() {
-  return `
-    <div class="modal-backdrop" id="modal-backdrop">
-      <div class="modal-panel" role="dialog" aria-modal="true" aria-label="Sync and Vault Settings">
-        <header class="modal-header">
-          <h2 class="font-display" style="font-size:1.2rem;">Cloud Sync &amp; Vault</h2>
-          <button type="button" class="icon-btn" id="modal-close-btn" aria-label="Close modal">
-            ${iconClose(18)}
-          </button>
-        </header>
-        <div class="modal-body">
-          <div class="slice-notice">
-            <h3 class="font-display" style="font-size:1.1rem;">Running in Local-Only Mode (Slice 1)</h3>
-            <p style="color:var(--text-secondary);">
-              Your catalog is saved locally in <span class="mono">IndexedDB</span> with an active <span class="mono">sync_queue</span> outbox.
-            </p>
-            <p style="color:var(--text-secondary);">
-              In Slice 2, this panel will let you enter your Turso Database URL, Auth Token, and device Master Passphrase—encrypted locally with Web Crypto (<span class="mono">PBKDF2</span> + <span class="mono">AES-GCM</span>)—and sync via native <span class="mono">fetch</span> to Turso's <span class="mono">/v2/pipeline</span> endpoint.
-            </p>
-          </div>
-        </div>
-        <div class="modal-footer">
-          <button type="button" class="btn btn-primary" id="modal-cancel-btn">Done</button>
-        </div>
-      </div>
-    </div>
-  `;
-}
-
 export function renderModal() {
   const mount = document.getElementById('modal-mount');
   if (!mount) return;
   if (!modalState.open) {
     mount.innerHTML = '';
-    return;
-  }
-
-  if (modalState.kind === 'settings') {
-    mount.innerHTML = renderSettingsModal();
-    mount.querySelector('#modal-backdrop')?.addEventListener('click', (e) => {
-      if (e.target.id === 'modal-backdrop') closeModal();
-    });
-    mount.querySelector('#modal-close-btn')?.addEventListener('click', closeModal);
-    mount.querySelector('#modal-cancel-btn')?.addEventListener('click', closeModal);
     return;
   }
 

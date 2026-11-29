@@ -8,8 +8,9 @@ import {
   setPaintMode,
   state,
 } from '../state.js';
+import { getSyncState } from '../sync.js';
 import { escHtml } from '../utils.js';
-import { iconBrush, iconCloud, iconPin, iconPlus, iconSliders, iconTag } from './icons.js';
+import { iconBrush, iconCloud, iconLock, iconPin, iconPlus, iconSliders, iconTag } from './icons.js';
 
 const STATUS_ITEMS = [
   { key: 'all', label: 'All Books', dot: '#b4b2aa' },
@@ -189,13 +190,45 @@ export function renderSidebar(callbacks = {}) {
         </span>
       </button>
 
-      <button type="button" id="sidebar-sync-btn" class="sync-status-btn">
-        <span style="display:inline-flex;align-items:center;gap:6px;">
-          ${iconCloud(14)}
-          <span>Local Only</span>
-        </span>
-        <span class="mono" style="font-size:11px;">Turso (Slice 2)</span>
-      </button>
+      ${(() => {
+        const sync = getSyncState();
+        let dotColor = 'var(--text-muted)';
+        let leftText = 'Local Only';
+        let rightText = 'Connect Turso';
+        let icon = iconCloud(14);
+
+        if (sync.status === 'locked') {
+          dotColor = 'var(--status-wishlist)';
+          leftText = 'Vault Locked';
+          rightText = sync.pendingCount ? `${sync.pendingCount} pending` : 'Unlock';
+          icon = iconLock(13);
+        } else if (sync.status === 'syncing') {
+          dotColor = 'var(--status-reading)';
+          leftText = 'Syncing…';
+          rightText = sync.host || 'Turso';
+        } else if (sync.status === 'error') {
+          dotColor = 'var(--accent-danger)';
+          leftText = 'Sync Issue';
+          rightText = sync.pendingCount ? `${sync.pendingCount} pending` : 'Details';
+        } else if (sync.status === 'idle') {
+          dotColor = 'var(--status-read)';
+          leftText = 'Synced';
+          rightText = sync.pendingCount ? `${sync.pendingCount} pending` : (sync.host ? sync.host.split('.')[0] : 'Turso');
+        }
+
+        return `
+          <button type="button" id="sidebar-sync-btn" class="sync-status-btn" title="Cloud Sync & Settings">
+            <span style="display:inline-flex;align-items:center;gap:6px;min-width:0;">
+              <span class="status-dot" style="background:${dotColor};"></span>
+              ${icon}
+              <span>${escHtml(leftText)}</span>
+            </span>
+            <span class="mono" style="font-size:11px;max-width:94px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+              ${escHtml(rightText)}
+            </span>
+          </button>
+        `;
+      })()}
     </div>
   `;
 

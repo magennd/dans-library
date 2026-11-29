@@ -75,7 +75,7 @@ iPhones require **HTTPS** for Home Screen PWAs, offline caching (Service Worker)
 
 - [x] **Create a new public repository on GitHub** (e.g., `dans-library`). *(Free GitHub Pages for static sites uses a public repo; your book data and credentials stay private in your encrypted browser storage and Turso.)*
 - [x] **Do not put personal CSV exports or backups inside the repo folder** (or add a `.gitignore` if you keep notes locally).
-- [ ] **Push your project files from your Linux terminal:**
+- [x] **Push your project files from your Linux terminal:**
   ```bash
   cd "/home/danmagennis/Projects/Dan's library"
   git init -b main
@@ -84,7 +84,7 @@ iPhones require **HTTPS** for Home Screen PWAs, offline caching (Service Worker)
   git remote add origin https://github.com/<your-username>/<repo-name>.git
   git push -u origin main
   ```
-- [ ] **Enable GitHub Pages:**
+- [x] **Enable GitHub Pages:**
   1. Open your repository on GitHub → **Settings** → **Pages**.
   2. Under **Build and deployment → Source**, select **Deploy from a branch**.
   3. Choose branch **`main`** and folder **`/ (root)`**, then click **Save**.

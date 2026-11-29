@@ -27,6 +27,15 @@ const STATUS_LABELS = {
 };
 
 const listeners = new Set();
+let onLocalMutation = null;
+
+export function setOnLocalMutation(cb) {
+  onLocalMutation = typeof cb === 'function' ? cb : null;
+}
+
+function triggerLocalMutation() {
+  onLocalMutation?.();
+}
 
 export const state = {
   books: new Map(),
@@ -73,8 +82,7 @@ export function notify() {
   }
 }
 
-export async function initState() {
-  await db.openDB();
+export async function reloadFromDB() {
   const { books, tags, bookTags } = await db.loadAll();
 
   state.books.clear();
@@ -96,6 +104,12 @@ export async function initState() {
     state.bookTags.get(link.book_id).add(link.tag_id);
   }
 
+  notify();
+}
+
+export async function initState() {
+  await db.openDB();
+
   const savedLists = await db.getMeta('autolists');
   if (Array.isArray(savedLists)) {
     state.autolists = savedLists;
@@ -104,7 +118,7 @@ export async function initState() {
     await db.setMeta('autolists', state.autolists);
   }
 
-  notify();
+  await reloadFromDB();
 }
 
 export function setFilter(patch) {
@@ -204,6 +218,7 @@ export async function ensureTag(rawName, isPinned = 0) {
   state.tags.set(tag.id, tag);
   await db.putTag(tag, makeSyncOp('upsert_tag', tag));
   notify();
+  triggerLocalMutation();
   return tag;
 }
 
@@ -215,6 +230,7 @@ export async function toggleTagPinned(tagId) {
   state.tags.set(tagId, updated);
   notify();
   await db.putTag(updated, makeSyncOp('upsert_tag', updated));
+  triggerLocalMutation();
 
   showUndoToast(
     updated.is_pinned
@@ -224,6 +240,7 @@ export async function toggleTagPinned(tagId) {
       state.tags.set(tagId, prev);
       notify();
       await db.putTag(prev, makeSyncOp('upsert_tag', prev));
+      triggerLocalMutation();
     }
   );
 }
@@ -245,6 +262,7 @@ export async function deleteTag(tagId) {
   notify();
 
   await db.deleteTag(tagId, makeSyncOp('delete_tag', { id: tagId }));
+  triggerLocalMutation();
 
   showUndoToast(`Deleted tag "#${existing.name}"`, async () => {
     state.tags.set(tagId, existing);
@@ -257,6 +275,7 @@ export async function deleteTag(tagId) {
       { tag: existing, bookIds: affectedBookIds },
       [makeSyncOp('upsert_tag', existing)]
     );
+    triggerLocalMutation();
   });
 }
 
@@ -312,6 +331,7 @@ export async function createBook(data, tagNames = [], options = {}) {
       makeSyncOp('set_book_tags', { book_id: book.id, tag_ids: [...tagIds] })
     );
   }
+  triggerLocalMutation();
 
   if (!options.silentUndo) {
     showUndoToast(`Added "${book.title}"`, async () => {
@@ -320,6 +340,7 @@ export async function createBook(data, tagNames = [], options = {}) {
       if (state.selectedBookId === book.id) state.selectedBookId = null;
       notify();
       await db.deleteBook(book.id, makeSyncOp('delete_book', { id: book.id }));
+      triggerLocalMutation();
     });
   }
 
@@ -351,12 +372,14 @@ export async function updateBook(bookId, patch, options = {}) {
   state.books.set(bookId, next);
   notify();
   await db.putBook(next, makeSyncOp('upsert_book', next));
+  triggerLocalMutation();
 
   if (options.recordUndo && options.undoLabel) {
     showUndoToast(options.undoLabel, async () => {
       state.books.set(bookId, prev);
       notify();
       await db.putBook(prev, makeSyncOp('upsert_book', prev));
+      triggerLocalMutation();
     });
   }
 
@@ -383,6 +406,7 @@ export async function setBookStatus(bookId, newStatus) {
     state.books.set(bookId, prev);
     notify();
     await db.putBook(prev, makeSyncOp('upsert_book', prev));
+    triggerLocalMutation();
   });
 }
 
@@ -496,6 +520,7 @@ export async function deleteBook(bookId) {
   notify();
 
   await db.deleteBook(bookId, makeSyncOp('delete_book', { id: bookId }));
+  triggerLocalMutation();
 
   showUndoToast(`Removed "${prevBook.title}"`, async () => {
     state.books.set(bookId, prevBook);
@@ -510,6 +535,7 @@ export async function deleteBook(bookId) {
         makeSyncOp('set_book_tags', { book_id: bookId, tag_ids: prevTagIds }),
       ]
     );
+    triggerLocalMutation();
   });
 }
 
@@ -533,6 +559,7 @@ export async function toggleBookTag(bookId, tagId) {
     notify();
     await db.addBookTag(bookId, tagId, makeSyncOp('add_book_tag', { book_id: bookId, tag_id: tagId }));
   }
+  triggerLocalMutation();
 
   showUndoToast(
     had ? `Removed "#${tag.name}" from "${book.title}"` : `Tagged "${book.title}" with "#${tag.name}"`,
@@ -548,6 +575,7 @@ export async function toggleBookTag(bookId, tagId) {
         notify();
         await db.removeBookTag(bookId, tagId, makeSyncOp('remove_book_tag', { book_id: bookId, tag_id: tagId }));
       }
+      triggerLocalMutation();
     }
   );
 }
