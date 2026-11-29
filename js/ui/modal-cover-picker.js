@@ -1,4 +1,9 @@
-import { fetchCoverCandidates, upgradeCoverUrl } from '../metadata.js';
+import {
+  cleanPrimaryAuthor,
+  cleanSearchTitle,
+  fetchCoverCandidates,
+  upgradeCoverUrl,
+} from '../metadata.js';
 import { state, updateBook } from '../state.js';
 import { escHtml } from '../utils.js';
 import { iconClose } from './icons.js';
@@ -6,38 +11,60 @@ import { iconClose } from './icons.js';
 let pickerState = {
   open: false,
   bookId: null,
+  query: '',
   loading: false,
   candidates: [],
 };
+
+let searchToken = 0;
 
 export function isCoverPickerOpen() {
   return pickerState.open;
 }
 
 export function closeCoverPicker() {
+  searchToken += 1;
   pickerState.open = false;
   pickerState.bookId = null;
   const mount = document.getElementById('cover-picker-mount');
   if (mount) mount.innerHTML = '';
 }
 
-export async function openCoverPicker(bookId) {
-  if (!bookId || !state.books.has(bookId)) return;
-  pickerState = {
-    open: true,
-    bookId,
-    loading: true,
-    candidates: [],
-  };
+async function runCoverCandidateSearch(book, customQuery = '') {
+  const token = ++searchToken;
+  pickerState.loading = true;
   renderCoverPicker();
 
-  const book = state.books.get(bookId);
-  const candidates = await fetchCoverCandidates(book);
-  if (!pickerState.open || pickerState.bookId !== bookId) return;
+  const candidates = await fetchCoverCandidates(book, customQuery);
+  if (token !== searchToken || !pickerState.open || pickerState.bookId !== book.id) {
+    return;
+  }
 
   pickerState.loading = false;
   pickerState.candidates = candidates;
   renderCoverPicker();
+}
+
+export async function openCoverPicker(bookId) {
+  if (!bookId || !state.books.has(bookId)) return;
+  const book = state.books.get(bookId);
+  const defaultQuery = [
+    cleanSearchTitle(book.title).short || book.title,
+    cleanPrimaryAuthor(book.author),
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .trim();
+
+  pickerState = {
+    open: true,
+    bookId,
+    query: defaultQuery,
+    loading: true,
+    candidates: [],
+  };
+
+  await runCoverCandidateSearch(book, '');
 }
 
 export function renderCoverPicker() {
@@ -54,24 +81,32 @@ export function renderCoverPicker() {
     return;
   }
 
+  const imageSearchQuery = [pickerState.query || book.title, 'book cover']
+    .filter(Boolean)
+    .join(' ')
+    .trim();
+  const googleImagesUrl = `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(
+    imageSearchQuery
+  )}`;
+
   let bodyHtml = '';
   if (pickerState.loading) {
     bodyHtml = `
       <div class="slice-notice" style="text-align:center;">
-        <p style="color:var(--text-secondary);">Searching Open Library &amp; Google Books editions…</p>
+        <p style="color:var(--text-secondary);">Searching Open Library, Google Books &amp; Goodreads…</p>
       </div>
     `;
   } else if (pickerState.candidates.length === 0) {
     bodyHtml = `
       <div class="slice-notice">
         <p style="color:var(--text-secondary);">
-          No cover candidates were found automatically for "${escHtml(book.title)}". You can paste a direct image URL below.
+          No covers matched automatically for "${escHtml(pickerState.query || book.title)}". Try editing the search above (for example, add an ISBN or publisher) or paste an image URL below.
         </p>
       </div>
     `;
   } else {
     bodyHtml = `
-      <div class="cover-picker-grid">
+      <div class="cover-picker-grid" id="cover-picker-grid">
         ${pickerState.candidates
           .map((c, idx) => {
             const isCurrent = book.cover_url === c.url;
@@ -115,7 +150,21 @@ export function renderCoverPicker() {
         </header>
 
         <div class="modal-body">
-          ${bodyHtml}
+          <form id="cover-search-form" style="display:flex;gap:8px;align-items:center;">
+            <input
+              type="search"
+              id="cover-search-input"
+              value="${escHtml(pickerState.query)}"
+              placeholder="Refine search (title, author, publisher, or ISBN…)"
+              style="flex:1;"
+            >
+            <button type="submit" class="btn btn-primary btn-sm" ${pickerState.loading ? 'disabled' : ''}>
+              Search
+            </button>
+          </form>
+
+          <div id="cover-picker-results">${bodyHtml}</div>
+
           <form id="cover-custom-url-form" style="display:flex;gap:8px;align-items:center;">
             <input
               type="url"
@@ -126,6 +175,16 @@ export function renderCoverPicker() {
             >
             <button type="submit" class="btn btn-secondary btn-sm">Use URL</button>
           </form>
+
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--text-muted);">
+            <span>Can't find your edition?</span>
+            <a
+              href="${escHtml(googleImagesUrl)}"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="btn btn-ghost btn-sm"
+            >Search Google Images ↗</a>
+          </div>
         </div>
 
         <div class="modal-footer" style="justify-content:space-between;">
@@ -146,9 +205,29 @@ export function renderCoverPicker() {
   mount.querySelector('#cover-picker-close')?.addEventListener('click', closeCoverPicker);
   mount.querySelector('#cover-picker-cancel')?.addEventListener('click', closeCoverPicker);
 
+  mount.querySelector('#cover-search-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const q = mount.querySelector('#cover-search-input')?.value.trim() || '';
+    pickerState.query = q;
+    runCoverCandidateSearch(book, q);
+  });
+
   mount.querySelectorAll('.cover-option-card img').forEach((img) => {
     img.addEventListener('error', () => {
       img.closest('.cover-option-card')?.remove();
+      const grid = mount.querySelector('#cover-picker-grid');
+      if (grid && grid.children.length === 0) {
+        const resultsEl = mount.querySelector('#cover-picker-results');
+        if (resultsEl) {
+          resultsEl.innerHTML = `
+            <div class="slice-notice">
+              <p style="color:var(--text-secondary);">
+                Returned cover URLs could not be loaded. Try another search term or Search Google Images ↗ below.
+              </p>
+            </div>
+          `;
+        }
+      }
     });
   });
 
