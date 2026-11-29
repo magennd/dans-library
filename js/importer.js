@@ -1,12 +1,15 @@
 import { extractYear, fetchEditionCover, lookupBookByIsbn } from './metadata.js';
 import { state, updateBook } from './state.js';
 import {
+  getBookLanguage,
   normalizeFuzzyDate,
   normalizeIsbn,
+  normalizeLanguageCode,
   normalizeRating,
   nowISO,
   parseExtraMeta,
   serializeExtraMeta,
+  withBookLanguage,
 } from './utils.js';
 
 const WORD_NUMBERS = {
@@ -200,6 +203,11 @@ export function mapLibibRow(row, options = {}) {
   const description = String(row?.description ?? '').trim();
   if (includeDescription && description) {
     extraMeta.Description = description;
+  }
+
+  const language = normalizeLanguageCode(row?.language);
+  if (language) {
+    extraMeta.language = language;
   }
 
   const tagMap = new Map();
@@ -583,11 +591,14 @@ export async function startEnrichment(bookIds = null, { delayMs = 1050 } = {}) {
           if (!latest.publisher && isbnMeta.publisher) patch.publisher = isbnMeta.publisher;
           if (!latest.edition_year && isbnMeta.edition_year) patch.edition_year = isbnMeta.edition_year;
           if (!latest.author && isbnMeta.author) patch.author = isbnMeta.author;
+          if (!getBookLanguage(latest) && isbnMeta.language) {
+            patch.extra_meta = withBookLanguage(latest.extra_meta, isbnMeta.language);
+          }
         }
       }
 
       if (!latest.cover_url && !patch.cover_url) {
-        const fallbackCover = await fetchEditionCover(latest);
+        const fallbackCover = await fetchEditionCover({ ...latest, ...patch });
         if (fallbackCover) {
           hadApiMatch = true;
           patch.cover_url = fallbackCover;

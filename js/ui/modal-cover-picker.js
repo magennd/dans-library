@@ -5,7 +5,7 @@ import {
   upgradeCoverUrl,
 } from '../metadata.js';
 import { state, updateBook } from '../state.js';
-import { escHtml } from '../utils.js';
+import { escHtml, getBookLanguage, getLanguageLabel } from '../utils.js';
 import { iconClose } from './icons.js';
 
 let pickerState = {
@@ -89,6 +89,13 @@ export function renderCoverPicker() {
     imageSearchQuery
   )}`;
 
+  const bookLang = getBookLanguage(book);
+  const priorityParts = [
+    book.publisher || '',
+    book.edition_year ? String(book.edition_year) : '',
+    bookLang ? getLanguageLabel(bookLang) : '',
+  ].filter(Boolean);
+
   let bodyHtml = '';
   if (pickerState.loading) {
     bodyHtml = `
@@ -110,7 +117,13 @@ export function renderCoverPicker() {
         ${pickerState.candidates
           .map((c, idx) => {
             const isCurrent = book.cover_url === c.url;
-            const metaParts = [c.year || '', c.publisher || c.source].filter(Boolean);
+            const isBestMatch =
+              idx === 0 && (c.score >= 30 || (c.matchReasons?.length || 0) >= 2);
+            const metaParts = [
+              c.year || '',
+              c.language ? String(c.language).toUpperCase() : '',
+              c.publisher || c.source,
+            ].filter(Boolean);
             return `
               <button
                 type="button"
@@ -119,6 +132,7 @@ export function renderCoverPicker() {
               >
                 <div class="cover-frame">
                   <img class="cover-img" src="${escHtml(c.url)}" alt="${escHtml(c.label)}" loading="lazy">
+                  ${isBestMatch ? '<span class="cover-best-badge">Best match</span>' : ''}
                 </div>
                 <div class="cover-option-meta">
                   <span class="mono" style="font-size:11px;color:var(--text-primary);">${escHtml(c.year ? String(c.year) : c.source)}</span>
@@ -162,6 +176,12 @@ export function renderCoverPicker() {
               Search
             </button>
           </form>
+
+          ${
+            priorityParts.length > 0
+              ? `<div class="cover-criteria-line">Prioritizing: <span class="mono">${escHtml(priorityParts.join(' · '))}</span></div>`
+              : ''
+          }
 
           <div id="cover-picker-results">${bodyHtml}</div>
 

@@ -3,16 +3,19 @@ import * as db from './db.js';
 import { showUndoToast } from './undo.js';
 import {
   generateUUID,
+  getBookLanguage,
   getBookRating,
   getBookSeries,
   normalizeFuzzyDate,
   normalizeIsbn,
+  normalizeLanguageCode,
   normalizeRating,
   nowISO,
   parseExtraMeta,
   parseSeriesOrder,
   serializeExtraMeta,
   todayISO,
+  withBookLanguage,
   withBookRating,
   withBookSeries,
 } from './utils.js';
@@ -455,6 +458,26 @@ export async function setBookSeries(bookId, name, number = '') {
       undoLabel: cleanName
         ? `Set series "${cleanName}"${cleanNum ? ` #${cleanNum}` : ''}`
         : `Cleared series on "${existing.title}"`,
+    }
+  );
+}
+
+export async function setBookLanguage(bookId, rawLang) {
+  const existing = state.books.get(bookId);
+  if (!existing) return;
+  const norm = normalizeLanguageCode(rawLang);
+  const current = getBookLanguage(existing);
+  if (norm === current) return;
+
+  const nextExtra = withBookLanguage(existing.extra_meta, norm);
+  await updateBook(
+    bookId,
+    { extra_meta: nextExtra },
+    {
+      recordUndo: true,
+      undoLabel: norm
+        ? `Set language (${norm.toUpperCase()}) on "${existing.title}"`
+        : `Cleared language on "${existing.title}"`,
     }
   );
 }

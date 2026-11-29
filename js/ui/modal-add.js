@@ -39,7 +39,14 @@ import {
   state,
   updateBook,
 } from '../state.js';
-import { escHtml, normalizeIsbn, parseExtraMeta } from '../utils.js';
+import {
+  COMMON_LANGUAGES,
+  escHtml,
+  normalizeIsbn,
+  normalizeLanguageCode,
+  parseExtraMeta,
+  withBookLanguage,
+} from '../utils.js';
 import { attachCoverErrorHandlers, renderCover } from './cover.js';
 import { iconChevronLeft, iconClose, iconSearch } from './icons.js';
 
@@ -539,7 +546,8 @@ function bindPocketAndResultActions(root) {
   const saveScannedBook = async (status) => {
     const r = modalState.scan.result;
     if (!r) return;
-    await createBook({ ...r, status });
+    const extraMeta = r.language ? withBookLanguage({}, r.language) : '{}';
+    await createBook({ ...r, status, extra_meta: extraMeta });
     const input = document.getElementById('scan-isbn-input');
     if (input) {
       input.value = '';
@@ -813,6 +821,17 @@ function renderManualBody() {
           <div class="field-group">
             <label for="add-publisher">Publisher</label>
             <input id="add-publisher" name="publisher" type="text" value="${escHtml(p.publisher || '')}" placeholder="Publisher">
+          </div>
+
+          <div class="field-group">
+            <label for="add-language">Language</label>
+            <select id="add-language" name="language">
+              <option value="">— Unset —</option>
+              ${COMMON_LANGUAGES.map(
+                (lang) =>
+                  `<option value="${lang.code}" ${normalizeLanguageCode(p.language) === lang.code ? 'selected' : ''}>${escHtml(lang.label)}</option>`
+              ).join('')}
+            </select>
           </div>
 
           <div class="field-group">
@@ -1555,6 +1574,10 @@ export function renderModal() {
       if (!title) return;
 
       const extraMeta = {};
+      const langVal = normalizeLanguageCode(fd.get('language'));
+      if (langVal) {
+        extraMeta.language = langVal;
+      }
       mount.querySelectorAll('#add-extra-rows .extra-meta-row').forEach((row) => {
         const k = row.querySelector('.add-extra-key')?.value.trim();
         const v = row.querySelector('.add-extra-val')?.value ?? '';

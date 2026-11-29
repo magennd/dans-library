@@ -1,4 +1,4 @@
-export const APP_VERSION = '0.5.2';
+export const APP_VERSION = '0.5.3';
 
 export const MONTH_NAMES = [
   'Jan',
@@ -274,6 +274,150 @@ export function withBookSeries(extraMetaStr, name, number = '') {
   } else {
     delete next.series;
     delete next.series_index;
+  }
+  return serializeExtraMeta(next);
+}
+
+export const COMMON_LANGUAGES = [
+  { code: 'en', label: 'English', ol: 'eng' },
+  { code: 'fr', label: 'French', ol: 'fre' },
+  { code: 'de', label: 'German', ol: 'ger' },
+  { code: 'es', label: 'Spanish', ol: 'spa' },
+  { code: 'it', label: 'Italian', ol: 'ita' },
+  { code: 'ga', label: 'Irish', ol: 'gle' },
+  { code: 'pt', label: 'Portuguese', ol: 'por' },
+  { code: 'nl', label: 'Dutch', ol: 'dut' },
+  { code: 'sv', label: 'Swedish', ol: 'swe' },
+  { code: 'da', label: 'Danish', ol: 'dan' },
+  { code: 'no', label: 'Norwegian', ol: 'nor' },
+  { code: 'pl', label: 'Polish', ol: 'pol' },
+  { code: 'ru', label: 'Russian', ol: 'rus' },
+  { code: 'ja', label: 'Japanese', ol: 'jpn' },
+  { code: 'zh', label: 'Chinese', ol: 'chi' },
+  { code: 'ar', label: 'Arabic', ol: 'ara' },
+  { code: 'la', label: 'Latin', ol: 'lat' },
+  { code: 'el', label: 'Greek', ol: 'gre' },
+];
+
+const LANGUAGE_ALIASES = {
+  en: 'en',
+  eng: 'en',
+  english: 'en',
+  fr: 'fr',
+  fre: 'fr',
+  fra: 'fr',
+  french: 'fr',
+  francais: 'fr',
+  'français': 'fr',
+  de: 'de',
+  ger: 'de',
+  deu: 'de',
+  german: 'de',
+  deutsch: 'de',
+  es: 'es',
+  spa: 'es',
+  spanish: 'es',
+  espanol: 'es',
+  'español': 'es',
+  it: 'it',
+  ita: 'it',
+  italian: 'it',
+  italiano: 'it',
+  ga: 'ga',
+  gle: 'ga',
+  irish: 'ga',
+  gaeilge: 'ga',
+  pt: 'pt',
+  por: 'pt',
+  portuguese: 'pt',
+  'português': 'pt',
+  nl: 'nl',
+  dut: 'nl',
+  nld: 'nl',
+  dutch: 'nl',
+  nederlands: 'nl',
+  sv: 'sv',
+  swe: 'sv',
+  swedish: 'sv',
+  svenska: 'sv',
+  da: 'da',
+  dan: 'da',
+  danish: 'da',
+  dansk: 'da',
+  no: 'no',
+  nor: 'no',
+  nob: 'no',
+  nno: 'no',
+  norwegian: 'no',
+  norsk: 'no',
+  pl: 'pl',
+  pol: 'pl',
+  polish: 'pl',
+  polski: 'pl',
+  ru: 'ru',
+  rus: 'ru',
+  russian: 'ru',
+  ja: 'ja',
+  jpn: 'ja',
+  japanese: 'ja',
+  zh: 'zh',
+  chi: 'zh',
+  zho: 'zh',
+  chinese: 'zh',
+  ar: 'ar',
+  ara: 'ar',
+  arabic: 'ar',
+  la: 'la',
+  lat: 'la',
+  latin: 'la',
+  el: 'el',
+  gre: 'el',
+  ell: 'el',
+  greek: 'el',
+};
+
+const LANGUAGE_LABEL_BY_CODE = Object.fromEntries(
+  COMMON_LANGUAGES.map((l) => [l.code, l.label])
+);
+const OL_CODE_BY_ISO = Object.fromEntries(
+  COMMON_LANGUAGES.map((l) => [l.code, l.ol])
+);
+
+export function normalizeLanguageCode(raw) {
+  let s = String(raw ?? '').trim().toLowerCase();
+  if (!s) return '';
+  if (s.includes('/languages/')) {
+    s = s.split('/languages/').pop() || '';
+  }
+  if (/^[a-z]{2,3}[-_][a-z]{2,}$/.test(s)) {
+    s = s.split(/[-_]/)[0];
+  }
+  return LANGUAGE_ALIASES[s] || s;
+}
+
+export function getLanguageLabel(code) {
+  const norm = normalizeLanguageCode(code);
+  if (!norm) return '';
+  return LANGUAGE_LABEL_BY_CODE[norm] || norm.toUpperCase();
+}
+
+export function toOpenLibraryLangCode(code) {
+  const norm = normalizeLanguageCode(code);
+  return norm ? OL_CODE_BY_ISO[norm] || '' : '';
+}
+
+export function getBookLanguage(book) {
+  const meta = parseExtraMeta(book?.extra_meta);
+  return normalizeLanguageCode(meta.language);
+}
+
+export function withBookLanguage(extraMetaStr, rawLang) {
+  const next = { ...parseExtraMeta(extraMetaStr) };
+  const norm = normalizeLanguageCode(rawLang);
+  if (norm) {
+    next.language = norm;
+  } else {
+    delete next.language;
   }
   return serializeExtraMeta(next);
 }

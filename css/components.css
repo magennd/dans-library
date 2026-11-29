@@ -2315,3 +2315,27 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, 108px);
   gap: 8px;
 }
+
+.cover-criteria-line {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: -4px;
+}
+
+.cover-option-card .cover-frame {
+  position: relative;
+}
+
+.cover-best-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  background-color: rgba(20, 48, 38, 0.92);
+  border: 1px solid var(--status-read);
+  color: var(--status-read);
+  z-index: 2;
+}

@@ -1,4 +1,9 @@
-import { normalizeIsbn } from './utils.js';
+import {
+  getBookLanguage,
+  normalizeIsbn,
+  normalizeLanguageCode,
+  toOpenLibraryLangCode,
+} from './utils.js';
 
 export function upgradeCoverUrl(rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') return '';
@@ -125,6 +130,146 @@ function verifyImageUrl(url, timeoutMs = 3200) {
   });
 }
 
+const PUBLISHER_NOISE_WORDS = new Set([
+  'books',
+  'book',
+  'publishing',
+  'publishers',
+  'publisher',
+  'press',
+  'group',
+  'ltd',
+  'limited',
+  'inc',
+  'llc',
+  'co',
+  'uk',
+  'us',
+  'editions',
+  'edition',
+  'imprint',
+  'the',
+  'and',
+  'of',
+]);
+
+export function normalizePublisherTokens(rawPublisher) {
+  const cleaned = String(rawPublisher ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return [];
+  const tokens = cleaned
+    .split(' ')
+    .filter((tok) => tok.length >= 2 && !PUBLISHER_NOISE_WORDS.has(tok));
+  return [...new Set(tokens)];
+}
+
+export function scoreCoverCandidate(candidate, target = {}) {
+  let score = 0;
+  const reasons = [];
+
+  if (candidate?.isbnMatch) {
+    score += 100;
+    reasons.push('ISBN');
+  }
+
+  const targetLang = normalizeLanguageCode(target.language);
+  const candLang = normalizeLanguageCode(candidate?.language);
+  if (targetLang && candLang) {
+    if (candLang === targetLang) {
+      score += 45;
+      reasons.push('Language');
+    } else {
+      score -= 35;
+    }
+  }
+
+  const targetPubTokens = normalizePublisherTokens(target.publisher);
+  const candPubTokens = normalizePublisherTokens(candidate?.publisher);
+  if (targetPubTokens.length > 0 && candPubTokens.length > 0) {
+    const joinedTarget = targetPubTokens.join(' ');
+    const joinedCand = candPubTokens.join(' ');
+    if (
+      joinedTarget === joinedCand ||
+      joinedTarget.includes(joinedCand) ||
+      joinedCand.includes(joinedTarget)
+    ) {
+      score += 35;
+      reasons.push('Publisher');
+    } else {
+      const targetSet = new Set(targetPubTokens);
+      const overlap = candPubTokens.filter((t) => targetSet.has(t)).length;
+      if (overlap >= 1) {
+        score += 20;
+        reasons.push('Publisher');
+      }
+    }
+  }
+
+  const targetYear = extractYear(target.year);
+  const candYear = extractYear(candidate?.year);
+  if (targetYear && candYear) {
+    const diff = Math.abs(targetYear - candYear);
+    if (diff === 0) {
+      score += 30;
+      reasons.push('Year');
+    } else if (diff === 1) {
+      score += 18;
+      reasons.push('Year ±1');
+    } else if (diff <= 3) {
+      score += 8;
+    } else if (diff >= 10) {
+      score -= 5;
+    }
+  }
+
+  if (candidate?.source === 'Open Library' && String(candidate?.url || '').includes('-L.jpg')) {
+    score += 3;
+  } else if (candidate?.source === 'Goodreads') {
+    score += 3;
+  } else if (candidate?.source === 'Google Books') {
+    score += 2;
+  }
+
+  return { score, matchReasons: reasons };
+}
+
+export function rankCoverCandidates(candidates, book) {
+  const byUrl = new Map();
+  const deduped = [];
+
+  for (const item of candidates || []) {
+    if (!item?.url) continue;
+    const existing = byUrl.get(item.url);
+    if (existing) {
+      if (!existing.year && item.year) existing.year = item.year;
+      if (!existing.publisher && item.publisher) existing.publisher = item.publisher;
+      if (!existing.language && item.language) existing.language = item.language;
+      if (item.isbnMatch) existing.isbnMatch = true;
+      continue;
+    }
+    const copy = { ...item };
+    byUrl.set(item.url, copy);
+    deduped.push(copy);
+  }
+
+  const target = {
+    publisher: book?.publisher || '',
+    year: extractYear(book?.edition_year),
+    language: getBookLanguage(book),
+  };
+
+  const scored = deduped.map((item, idx) => {
+    const { score, matchReasons } = scoreCoverCandidate(item, target);
+    return { ...item, score, matchReasons, _order: idx };
+  });
+
+  scored.sort((a, b) => b.score - a.score || a._order - b._order);
+  return scored.map(({ _order, ...rest }) => rest);
+}
+
 async function probeOpenLibraryDirectIsbn(isbn) {
   const clean = normalizeIsbn(isbn);
   if (!clean) return null;
@@ -135,6 +280,8 @@ async function probeOpenLibraryDirectIsbn(isbn) {
     url,
     year: null,
     publisher: '',
+    language: '',
+    isbnMatch: true,
     source: 'Open Library',
     label: `ISBN ${clean}`,
   };
@@ -160,6 +307,8 @@ async function lookupGoodreadsCover({ isbn13 = '', title = '', author = '' }) {
     url,
     year: null,
     publisher: '',
+    language: '',
+    isbnMatch: Boolean(isbn13),
     source: 'Goodreads',
     label: title || `ISBN ${isbn13}`,
   };
@@ -176,10 +325,15 @@ async function lookupOpenLibraryByIsbn(isbn) {
   const rawCover = entry.cover?.large || entry.cover?.medium || '';
   const url = upgradeCoverUrl(rawCover);
   if (!url) return null;
+  const olLang = Array.isArray(entry.languages)
+    ? normalizeLanguageCode(entry.languages[0]?.key || entry.languages[0])
+    : '';
   return {
     url,
     year: extractYear(entry.publish_date),
     publisher: entry.publishers?.[0]?.name || '',
+    language: olLang,
+    isbnMatch: true,
     source: 'Open Library',
     label: `ISBN ${clean}`,
   };
@@ -198,21 +352,35 @@ function pickGoogleCoverUrl(info) {
   return upgradeCoverUrl(raw);
 }
 
-async function lookupGoogleBooksByQuery(q, preferredYear = null, maxResults = 8) {
+async function lookupGoogleBooksByQuery(q, options = {}, legacyMaxResults = 8) {
   if (!q) return [];
-  const data = await fetchJsonSafe(
-    `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=${maxResults}`
-  );
+  const opts =
+    typeof options === 'number'
+      ? { preferredYear: options, maxResults: legacyMaxResults }
+      : options || {};
+  const preferredYear = opts.preferredYear || null;
+  const maxResults = opts.maxResults || legacyMaxResults || 8;
+  const langRestrict = normalizeLanguageCode(opts.langRestrict);
+  const isIsbnQuery = Boolean(opts.isbnMatch || String(q).startsWith('isbn:'));
+
+  let url = `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=${maxResults}`;
+  if (langRestrict && /^[a-z]{2}$/.test(langRestrict)) {
+    url += `&langRestrict=${encodeURIComponent(langRestrict)}`;
+  }
+
+  const data = await fetchJsonSafe(url);
   const items = Array.isArray(data?.items) ? data.items : [];
   const results = [];
   for (const item of items) {
     const info = item.volumeInfo || {};
-    const url = pickGoogleCoverUrl(info);
-    if (!url) continue;
+    const coverUrl = pickGoogleCoverUrl(info);
+    if (!coverUrl) continue;
     results.push({
-      url,
+      url: coverUrl,
       year: extractYear(info.publishedDate),
       publisher: info.publisher || '',
+      language: normalizeLanguageCode(info.language),
+      isbnMatch: isIsbnQuery,
       source: 'Google Books',
       label: info.title || 'Google Books',
     });
@@ -233,24 +401,38 @@ async function lookupOpenLibraryByTitle(book) {
   const searchTitle = short || clean;
   if (!searchTitle) return [];
 
+  const olFields = 'key,title,author_name,cover_i,first_publish_year,language,publisher';
+  const bookLang = getBookLanguage(book);
+  const olLang = toOpenLibraryLangCode(bookLang);
+
   const params = new URLSearchParams({
     title: searchTitle,
     limit: '8',
-    fields: 'key,title,author_name,cover_i,first_publish_year',
+    fields: olFields,
   });
   if (primaryAuthor) params.set('author', primaryAuthor);
+  if (olLang) params.set('language', olLang);
 
   let searchData = await fetchJsonSafe(
     `https://openlibrary.org/search.json?${params.toString()}`
   );
   let docs = Array.isArray(searchData?.docs) ? searchData.docs : [];
 
+  // Retry without language filter if language-filtered query returned nothing
+  if (docs.length === 0 && olLang) {
+    params.delete('language');
+    searchData = await fetchJsonSafe(
+      `https://openlibrary.org/search.json?${params.toString()}`
+    );
+    docs = Array.isArray(searchData?.docs) ? searchData.docs : [];
+  }
+
   if (docs.length === 0) {
     const broadQuery = primaryAuthor ? `${searchTitle} ${primaryAuthor}` : searchTitle;
     const broadParams = new URLSearchParams({
       q: broadQuery,
       limit: '8',
-      fields: 'key,title,author_name,cover_i,first_publish_year',
+      fields: olFields,
     });
     searchData = await fetchJsonSafe(
       `https://openlibrary.org/search.json?${broadParams.toString()}`
@@ -271,7 +453,7 @@ async function lookupOpenLibraryByTitle(book) {
   if (workKeys.length > 0) {
     const edDatas = await Promise.all(
       workKeys.map((wk) =>
-        fetchJsonSafe(`https://openlibrary.org${wk}/editions.json?limit=18`)
+        fetchJsonSafe(`https://openlibrary.org${wk}/editions.json?limit=24`)
       )
     );
     for (const edData of edDatas) {
@@ -279,10 +461,14 @@ async function lookupOpenLibraryByTitle(book) {
       for (const ed of entries) {
         const coverId = Array.isArray(ed.covers) ? ed.covers.find((c) => c > 0) : null;
         if (!coverId) continue;
+        const edLang = Array.isArray(ed.languages)
+          ? normalizeLanguageCode(ed.languages[0]?.key || ed.languages[0])
+          : '';
         candidates.push({
           url: upgradeCoverUrl(`https://covers.openlibrary.org/b/id/${coverId}-L.jpg`),
           year: extractYear(ed.publish_date),
           publisher: Array.isArray(ed.publishers) ? ed.publishers[0] || '' : '',
+          language: edLang,
           source: 'Open Library',
           label: ed.title || searchTitle,
         });
@@ -292,10 +478,14 @@ async function lookupOpenLibraryByTitle(book) {
 
   for (const doc of docs) {
     if (!doc.cover_i) continue;
+    const docLang = Array.isArray(doc.language)
+      ? normalizeLanguageCode(doc.language[0])
+      : '';
     candidates.push({
       url: upgradeCoverUrl(`https://covers.openlibrary.org/b/id/${doc.cover_i}-L.jpg`),
       year: extractYear(doc.first_publish_year),
-      publisher: '',
+      publisher: Array.isArray(doc.publisher) ? doc.publisher[0] || '' : '',
+      language: docLang,
       source: 'Open Library',
       label: doc.title || searchTitle,
     });
@@ -318,7 +508,7 @@ async function lookupOpenLibraryByKeyword(query) {
   const params = new URLSearchParams({
     q,
     limit: '10',
-    fields: 'key,title,author_name,cover_i,first_publish_year',
+    fields: 'key,title,author_name,cover_i,first_publish_year,language,publisher',
   });
   const searchData = await fetchJsonSafe(
     `https://openlibrary.org/search.json?${params.toString()}`
@@ -329,16 +519,20 @@ async function lookupOpenLibraryByKeyword(query) {
   const topKey = docs[0]?.key;
   if (topKey) {
     const edData = await fetchJsonSafe(
-      `https://openlibrary.org${topKey}/editions.json?limit=16`
+      `https://openlibrary.org${topKey}/editions.json?limit=20`
     );
     const entries = Array.isArray(edData?.entries) ? edData.entries : [];
     for (const ed of entries) {
       const coverId = Array.isArray(ed.covers) ? ed.covers.find((c) => c > 0) : null;
       if (!coverId) continue;
+      const edLang = Array.isArray(ed.languages)
+        ? normalizeLanguageCode(ed.languages[0]?.key || ed.languages[0])
+        : '';
       candidates.push({
         url: upgradeCoverUrl(`https://covers.openlibrary.org/b/id/${coverId}-L.jpg`),
         year: extractYear(ed.publish_date),
         publisher: Array.isArray(ed.publishers) ? ed.publishers[0] || '' : '',
+        language: edLang,
         source: 'Open Library',
         label: ed.title || q,
       });
@@ -347,10 +541,14 @@ async function lookupOpenLibraryByKeyword(query) {
 
   for (const doc of docs) {
     if (!doc.cover_i) continue;
+    const docLang = Array.isArray(doc.language)
+      ? normalizeLanguageCode(doc.language[0])
+      : '';
     candidates.push({
       url: upgradeCoverUrl(`https://covers.openlibrary.org/b/id/${doc.cover_i}-L.jpg`),
       year: extractYear(doc.first_publish_year),
-      publisher: '',
+      publisher: Array.isArray(doc.publisher) ? doc.publisher[0] || '' : '',
+      language: docLang,
       source: 'Open Library',
       label: doc.title || q,
     });
@@ -359,14 +557,25 @@ async function lookupOpenLibraryByKeyword(query) {
   return candidates;
 }
 
+function isbnCandidateAcceptable(cand, targetLang) {
+  if (!cand?.url) return false;
+  if (targetLang && cand.language && cand.language !== targetLang) return false;
+  return true;
+}
+
 export async function fetchEditionCover(book) {
   if (!book) return null;
   const variants = getIsbnVariants(book.isbn);
   const preferredYear = extractYear(book.edition_year);
+  const targetLang = getBookLanguage(book);
+  const collected = [];
 
   for (const isbnVariant of variants.all) {
     const olIsbn = await lookupOpenLibraryByIsbn(isbnVariant);
-    if (olIsbn?.url) return olIsbn.url;
+    if (olIsbn) {
+      if (isbnCandidateAcceptable(olIsbn, targetLang)) return olIsbn.url;
+      collected.push(olIsbn);
+    }
 
     const directProbe = await probeOpenLibraryDirectIsbn(isbnVariant);
     if (directProbe?.url) return directProbe.url;
@@ -378,40 +587,82 @@ export async function fetchEditionCover(book) {
   }
 
   for (const isbnVariant of variants.all) {
-    const gbIsbn = await lookupGoogleBooksByQuery(`isbn:${isbnVariant}`, preferredYear, 3);
-    if (gbIsbn[0]?.url) return gbIsbn[0].url;
+    const gbIsbn = await lookupGoogleBooksByQuery(`isbn:${isbnVariant}`, {
+      preferredYear,
+      maxResults: 4,
+      isbnMatch: true,
+    });
+    const accepted = gbIsbn.find((c) => isbnCandidateAcceptable(c, targetLang));
+    if (accepted?.url) return accepted.url;
+    collected.push(...gbIsbn);
   }
 
   const { clean, short } = cleanSearchTitle(book.title);
   const primaryAuthor = cleanPrimaryAuthor(book.author);
   const titleQuery = short || clean;
+  const pubTokens = normalizePublisherTokens(book.publisher);
 
-  if (titleQuery && primaryAuthor) {
-    const grTitle = await lookupGoodreadsCover({ title: titleQuery, author: primaryAuthor });
-    if (grTitle?.url) return grTitle.url;
-  }
-
-  const olTitle = await lookupOpenLibraryByTitle(book);
-  if (olTitle[0]?.url) return olTitle[0].url;
-
+  const tasks = [];
   if (titleQuery) {
+    if (primaryAuthor) {
+      tasks.push(
+        lookupGoodreadsCover({ title: titleQuery, author: primaryAuthor }).then((r) =>
+          r ? [r] : []
+        )
+      );
+    }
+
+    tasks.push(lookupOpenLibraryByTitle(book));
+
+    if (pubTokens.length > 0) {
+      const pubHint = pubTokens.slice(0, 2).join(' ');
+      const pubQ = primaryAuthor
+        ? `intitle:${titleQuery} inauthor:${primaryAuthor} inpublisher:${pubHint}`
+        : `intitle:${titleQuery} inpublisher:${pubHint}`;
+      tasks.push(
+        lookupGoogleBooksByQuery(pubQ, {
+          preferredYear,
+          langRestrict: targetLang,
+          maxResults: 6,
+        })
+      );
+    }
+
     const strictQ = primaryAuthor
       ? `intitle:${titleQuery} inauthor:${primaryAuthor}`
       : `intitle:${titleQuery}`;
-    const gbTitle = await lookupGoogleBooksByQuery(strictQ, preferredYear, 6);
-    if (gbTitle[0]?.url) return gbTitle[0].url;
+    tasks.push(
+      lookupGoogleBooksByQuery(strictQ, {
+        preferredYear,
+        langRestrict: targetLang,
+        maxResults: 8,
+      })
+    );
 
     const broadQ = primaryAuthor ? `${titleQuery} ${primaryAuthor}` : titleQuery;
-    const gbBroad = await lookupGoogleBooksByQuery(broadQ, preferredYear, 6);
-    if (gbBroad[0]?.url) return gbBroad[0].url;
+    tasks.push(
+      lookupGoogleBooksByQuery(broadQ, {
+        preferredYear,
+        langRestrict: targetLang,
+        maxResults: 6,
+      })
+    );
   }
 
-  return null;
+  const groups = await Promise.all(tasks);
+  for (const g of groups) {
+    collected.push(...g);
+  }
+
+  const ranked = rankCoverCandidates(collected, book);
+  return ranked[0]?.url || null;
 }
 
 export async function fetchCoverCandidates(book, customQuery = '') {
   if (!book) return [];
   const preferredYear = extractYear(book.edition_year);
+  const targetLang = getBookLanguage(book);
+  const pubTokens = normalizePublisherTokens(book.publisher);
   const trimmedCustom = String(customQuery ?? '').trim();
 
   const tasks = [];
@@ -422,7 +673,13 @@ export async function fetchCoverCandidates(book, customQuery = '') {
       for (const v of variants.all) {
         tasks.push(lookupOpenLibraryByIsbn(v).then((r) => (r ? [r] : [])));
         tasks.push(probeOpenLibraryDirectIsbn(v).then((r) => (r ? [r] : [])));
-        tasks.push(lookupGoogleBooksByQuery(`isbn:${v}`, preferredYear, 5));
+        tasks.push(
+          lookupGoogleBooksByQuery(`isbn:${v}`, {
+            preferredYear,
+            maxResults: 5,
+            isbnMatch: true,
+          })
+        );
       }
       if (variants.isbn13) {
         tasks.push(
@@ -431,7 +688,21 @@ export async function fetchCoverCandidates(book, customQuery = '') {
       }
     } else {
       tasks.push(lookupOpenLibraryByKeyword(trimmedCustom));
-      tasks.push(lookupGoogleBooksByQuery(trimmedCustom, preferredYear, 12));
+      tasks.push(
+        lookupGoogleBooksByQuery(trimmedCustom, {
+          preferredYear,
+          langRestrict: targetLang,
+          maxResults: 12,
+        })
+      );
+      if (targetLang) {
+        tasks.push(
+          lookupGoogleBooksByQuery(trimmedCustom, {
+            preferredYear,
+            maxResults: 8,
+          })
+        );
+      }
       const primaryAuthor = cleanPrimaryAuthor(book.author);
       if (primaryAuthor) {
         tasks.push(
@@ -450,7 +721,13 @@ export async function fetchCoverCandidates(book, customQuery = '') {
     for (const v of variants.all) {
       tasks.push(lookupOpenLibraryByIsbn(v).then((r) => (r ? [r] : [])));
       tasks.push(probeOpenLibraryDirectIsbn(v).then((r) => (r ? [r] : [])));
-      tasks.push(lookupGoogleBooksByQuery(`isbn:${v}`, preferredYear, 4));
+      tasks.push(
+        lookupGoogleBooksByQuery(`isbn:${v}`, {
+          preferredYear,
+          maxResults: 4,
+          isbnMatch: true,
+        })
+      );
     }
     if (variants.isbn13) {
       tasks.push(
@@ -466,29 +743,42 @@ export async function fetchCoverCandidates(book, customQuery = '') {
         );
       }
       tasks.push(lookupOpenLibraryByTitle(book));
+      if (pubTokens.length > 0) {
+        const pubHint = pubTokens.slice(0, 2).join(' ');
+        const pubQ = primaryAuthor
+          ? `intitle:${titleQuery} inauthor:${primaryAuthor} inpublisher:${pubHint}`
+          : `intitle:${titleQuery} inpublisher:${pubHint}`;
+        tasks.push(
+          lookupGoogleBooksByQuery(pubQ, {
+            preferredYear,
+            langRestrict: targetLang,
+            maxResults: 8,
+          })
+        );
+      }
       const strictQ = primaryAuthor
         ? `intitle:${titleQuery} inauthor:${primaryAuthor}`
         : `intitle:${titleQuery}`;
-      tasks.push(lookupGoogleBooksByQuery(strictQ, preferredYear, 10));
+      tasks.push(
+        lookupGoogleBooksByQuery(strictQ, {
+          preferredYear,
+          langRestrict: targetLang,
+          maxResults: 10,
+        })
+      );
       const broadQ = primaryAuthor ? `${titleQuery} ${primaryAuthor}` : titleQuery;
-      tasks.push(lookupGoogleBooksByQuery(broadQ, preferredYear, 8));
+      tasks.push(
+        lookupGoogleBooksByQuery(broadQ, {
+          preferredYear,
+          maxResults: 8,
+        })
+      );
     }
   }
 
   const groups = await Promise.all(tasks);
-  const seen = new Set();
-  const merged = [];
-
-  for (const list of groups) {
-    for (const item of list) {
-      if (!item?.url || seen.has(item.url)) continue;
-      seen.add(item.url);
-      merged.push(item);
-      if (merged.length >= 24) return merged;
-    }
-  }
-
-  return merged;
+  const ranked = rankCoverCandidates(groups.flat(), book);
+  return ranked.slice(0, 24);
 }
 
 export function isValidIsbn(raw) {
@@ -513,6 +803,7 @@ function googleVolumeToBook(item, fallbackIsbn = '') {
     author: Array.isArray(info.authors) ? info.authors.join(', ') : '',
     edition_year: extractYear(info.publishedDate),
     publisher: info.publisher ? String(info.publisher).trim() : null,
+    language: normalizeLanguageCode(info.language) || '',
     cover_url: upgradeCoverUrl(rawCover) || null,
     source: 'Google Books',
   };
@@ -529,6 +820,9 @@ export async function lookupBookByIsbn(rawIsbn) {
 
   let result = null;
   if (olEntry && olEntry.title) {
+    const olLang = Array.isArray(olEntry.languages)
+      ? normalizeLanguageCode(olEntry.languages[0]?.key || olEntry.languages[0])
+      : '';
     result = {
       isbn,
       title: String(olEntry.title).trim(),
@@ -537,12 +831,13 @@ export async function lookupBookByIsbn(rawIsbn) {
         : '',
       edition_year: extractYear(olEntry.publish_date),
       publisher: olEntry.publishers?.[0]?.name || null,
+      language: olLang,
       cover_url: upgradeCoverUrl(olEntry.cover?.large || olEntry.cover?.medium || '') || null,
       source: 'Open Library',
     };
   }
 
-  if (!result || !result.cover_url || !result.publisher || !result.edition_year) {
+  if (!result || !result.cover_url || !result.publisher || !result.edition_year || !result.language) {
     const gbData = await fetchJsonSafe(
       `https://www.googleapis.com/books/v1/volumes?q=isbn:${encodeURIComponent(isbn)}&maxResults=4`
     );
@@ -557,6 +852,7 @@ export async function lookupBookByIsbn(rawIsbn) {
       if (!result.publisher && gbBest.publisher) result.publisher = gbBest.publisher;
       if (!result.edition_year && gbBest.edition_year) result.edition_year = gbBest.edition_year;
       if (!result.author && gbBest.author) result.author = gbBest.author;
+      if (!result.language && gbBest.language) result.language = gbBest.language;
     }
   }
 
@@ -647,6 +943,9 @@ export async function fetchWorkEditions(work) {
       author,
       edition_year: extractYear(ed.publish_date),
       publisher: Array.isArray(ed.publishers) ? ed.publishers[0] || null : null,
+      language: Array.isArray(ed.languages)
+        ? normalizeLanguageCode(ed.languages[0]?.key || ed.languages[0])
+        : '',
       isbn: rawIsbn ? normalizeIsbn(rawIsbn) : null,
       cover_url: coverId
         ? upgradeCoverUrl(`https://covers.openlibrary.org/b/id/${coverId}-L.jpg`)

@@ -4,6 +4,7 @@ import {
   getAllSeriesWithCounts,
   getAllTagsWithCounts,
   getBookTags,
+  setBookLanguage,
   setBookSeries,
   setBookStatus,
   setFilter,
@@ -14,13 +15,16 @@ import {
   updateBook,
 } from '../state.js';
 import {
+  COMMON_LANGUAGES,
   MONTH_NAMES,
   buildFuzzyDate,
   buildWishlistLinks,
   escHtml,
   formatFuzzyDate,
+  getBookLanguage,
   getBookRating,
   getBookSeries,
+  getLanguageLabel,
   parseExtraMeta,
   parseFuzzyDate,
   serializeExtraMeta,
@@ -188,10 +192,11 @@ export function renderDrawer() {
   const allTags = getAllTagsWithCounts();
   const attachedSet = new Set(attachedTags.map((t) => t.id));
   const extraObj = parseExtraMeta(book.extra_meta);
-  const RESERVED_META_KEYS = new Set(['rating', 'series', 'series_index']);
+  const RESERVED_META_KEYS = new Set(['rating', 'series', 'series_index', 'language']);
   const extraEntries = Object.entries(extraObj).filter(([k]) => !RESERVED_META_KEYS.has(k));
   const rating = getBookRating(book);
   const series = getBookSeries(book);
+  const bookLang = getBookLanguage(book);
   const allSeries = getAllSeriesWithCounts();
   const seriesEntry = series
     ? allSeries.find((s) => s.name.toLowerCase() === series.name.toLowerCase())
@@ -442,9 +447,24 @@ export function renderDrawer() {
                 <label for="drawer-year">Edition Year</label>
                 <input id="drawer-year" class="mono" type="number" data-core-field="edition_year" value="${book.edition_year ?? ''}" placeholder="YYYY">
               </div>
-              <div class="field-group field-group--full">
+              <div class="field-group">
                 <label for="drawer-publisher">Publisher</label>
                 <input id="drawer-publisher" type="text" data-core-field="publisher" value="${escHtml(book.publisher || '')}">
+              </div>
+              <div class="field-group">
+                <label for="drawer-language">Language</label>
+                <select id="drawer-language">
+                  <option value="">— Unset —</option>
+                  ${COMMON_LANGUAGES.map(
+                    (lang) =>
+                      `<option value="${lang.code}" ${bookLang === lang.code ? 'selected' : ''}>${escHtml(lang.label)}</option>`
+                  ).join('')}
+                  ${
+                    bookLang && !COMMON_LANGUAGES.some((l) => l.code === bookLang)
+                      ? `<option value="${escHtml(bookLang)}" selected>${escHtml(getLanguageLabel(bookLang))}</option>`
+                      : ''
+                  }
+                </select>
               </div>
               <div class="field-group field-group--full">
                 <label for="drawer-cover">Cover Image URL</label>
@@ -677,6 +697,11 @@ export function renderDrawer() {
         input.blur();
       }
     });
+  });
+
+  mount.querySelector('#drawer-language')?.addEventListener('change', async (e) => {
+    await setBookLanguage(book.id, e.target.value);
+    flashSaved();
   });
 
   mount.querySelectorAll('[data-core-field]').forEach((input) => {

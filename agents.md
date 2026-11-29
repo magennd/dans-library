@@ -65,7 +65,7 @@ CREATE INDEX IF NOT EXISTS idx_books_isbn ON books(isbn);
 ```
 
 - **Status Values:** Exactly 5 allowed values: `'wishlist'`, `'unread'`, `'reading'`, `'read'`, `'abandoned'`. (`js/sync.js` automatically inspects `sqlite_master` on connect/sync and migrates legacy 4-status `books` tables via `books_new` if `'abandoned'` is missing from the `CHECK` constraint.)
-- **Zero-Schema-Change `extra_meta` Reserved Keys:** `rating` (0.5–5.0 string), `series` (string), and `series_index` (string/number) live inside `extra_meta` JSON and are filtered out of raw custom key-value rows via `RESERVED_META_KEYS` in `js/ui/drawer.js`.
+- **Zero-Schema-Change `extra_meta` Reserved Keys:** `rating` (0.5–5.0 string), `series` (string), `series_index` (string/number), and `language` (ISO-639-1 code string) live inside `extra_meta` JSON and are filtered out of raw custom key-value rows via `RESERVED_META_KEYS` in `js/ui/drawer.js`.
 
 ---
 
