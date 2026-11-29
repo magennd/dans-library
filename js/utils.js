@@ -233,5 +233,10 @@ export function buildWishlistLinks(book) {
       label: 'eBay UK',
       url: `https://www.ebay.co.uk/sch/i.html?_nkw=${encoded}&_sacat=267`,
     },
+    {
+      label: 'Libraries NI Catalogue',
+      url: `https://catalogue.librariesni.org.uk/web/arena/search?p_p_id=searchResult_WAR_arenaportlet&p_p_lifecycle=1&p_p_state=normal&p_p_mode=view&p_r_p_arena_urn%3Aarena_search_query=${encoded}`,
+      fullWidth: true,
+    },
   ];
 }

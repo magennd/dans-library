@@ -211,13 +211,13 @@ export function renderDrawer() {
               book.status === 'wishlist'
                 ? `
                   <div class="wishlist-actions-box">
-                    <span class="micro-label" style="color:var(--status-wishlist);">Find in UK Bookshops</span>
+                    <span class="micro-label" style="color:var(--status-wishlist);">Find in UK Bookshops &amp; Library</span>
                     <div class="wishlist-links-grid">
                       ${wishlistLinks
                         .map(
                           (link) => `
                           <a
-                            class="wishlist-link-btn"
+                            class="wishlist-link-btn ${link.fullWidth ? 'wishlist-link-btn--full' : ''}"
                             href="${escHtml(link.url)}"
                             target="_blank"
                             rel="noopener noreferrer"

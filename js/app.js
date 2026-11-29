@@ -1,4 +1,5 @@
 import {
+  clearFilters,
   exitPaintMode,
   initState,
   setBookStatus,
@@ -90,6 +91,11 @@ function renderAll() {
 function wireControls() {
   document.getElementById('mobile-menu-btn')?.addEventListener('click', openMobileSidebar);
   document.getElementById('sidebar-backdrop')?.addEventListener('click', closeMobileSidebar);
+  document.getElementById('mobile-wordmark-btn')?.addEventListener('click', () => {
+    const searchEl = document.getElementById('search-input');
+    if (searchEl) searchEl.value = '';
+    clearFilters();
+  });
 
   const searchInput = document.getElementById('search-input');
   const applySearch = debounce((val) => {

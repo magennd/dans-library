@@ -163,11 +163,28 @@
 @media (max-width: 899px) {
   .search-input {
     font-size: 16px;
-    padding: 8px 34px 8px 34px;
+    padding: 8px 38px 8px 34px;
   }
 
   .search-clear-btn {
     right: 6px;
+  }
+
+  .mobile-brand-bar {
+    width: 100%;
+    padding: 8px 12px 0;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .mobile-wordmark {
+    font-family: var(--font-display);
+    font-size: 1.05rem;
+    line-height: 1.25;
+    color: var(--text-primary);
+    letter-spacing: -0.01em;
+    min-height: 28px;
+    text-align: left;
   }
 
   .mobile-status-bar {
@@ -1186,6 +1203,10 @@
 .wishlist-link-btn:hover {
   border-color: var(--status-wishlist);
   text-decoration: none;
+}
+
+.wishlist-link-btn--full {
+  grid-column: 1 / -1;
 }
 
 @media (max-width: 899px) {

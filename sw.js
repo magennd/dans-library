@@ -1,4 +1,4 @@
-const SHELL_CACHE = 'dans-library-shell-v4';
+const SHELL_CACHE = 'dans-library-shell-v5';
 const MEDIA_CACHE = 'dans-library-media-v1';
 
 const SHELL_ASSETS = [
