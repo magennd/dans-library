@@ -1,6 +1,7 @@
 import { extractYear, fetchEditionCover, lookupBookByIsbn } from './metadata.js';
 import { state, updateBook } from './state.js';
 import {
+  normalizeFuzzyDate,
   normalizeIsbn,
   normalizeRating,
   nowISO,
@@ -158,8 +159,8 @@ export function mapLibibRow(row, options = {}) {
   const publisher = String(row?.publisher ?? '').trim() || null;
   const editionYear = extractYear(row?.publish_date || row?.edition_year || row?.year);
   const status = mapLibibStatus(row?.status);
-  const startedDate = parseIsoDateOnly(row?.began || row?.started_date);
-  const finishedDate = parseIsoDateOnly(row?.completed || row?.finished_date);
+  const startedDate = normalizeFuzzyDate(row?.began || row?.started_date);
+  const finishedDate = normalizeFuzzyDate(row?.completed || row?.finished_date);
   const addedDate = parseIsoDateOnly(row?.added);
   const createdAt = addedDate ? `${addedDate}T12:00:00.000Z` : nowISO();
 
@@ -381,8 +382,8 @@ export function parseJsonBackup(jsonText, existingBooks = []) {
       recommended_by: String(raw?.recommended_by ?? '').trim(),
       recommendation_notes: String(raw?.recommendation_notes ?? '').trim(),
       notebook_ref: String(raw?.notebook_ref ?? '').trim(),
-      started_date: raw?.started_date || null,
-      finished_date: raw?.finished_date || null,
+      started_date: normalizeFuzzyDate(raw?.started_date),
+      finished_date: normalizeFuzzyDate(raw?.finished_date),
       extra_meta:
         typeof raw?.extra_meta === 'string'
           ? serializeExtraMeta(parseExtraMeta(raw.extra_meta))

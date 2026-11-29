@@ -2271,3 +2271,47 @@
   background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
 }
+
+/* ==================== FUZZY READING DATES ==================== */
+.fuzzy-date-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.date-precision-group {
+  display: inline-flex;
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  overflow: hidden;
+  background-color: var(--bg-elevated);
+}
+
+.date-precision-btn {
+  font-size: 11px;
+  padding: 2px 7px;
+  color: var(--text-muted);
+  border-right: 1px solid var(--border-subtle);
+  line-height: 1.4;
+}
+
+.date-precision-btn:last-child {
+  border-right: 0;
+}
+
+.date-precision-btn:hover {
+  color: var(--text-primary);
+}
+
+.date-precision-btn.active {
+  background-color: var(--accent-primary-bg);
+  color: var(--accent-primary-hover);
+  font-weight: 600;
+}
+
+.fuzzy-date-month-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 108px);
+  gap: 8px;
+}

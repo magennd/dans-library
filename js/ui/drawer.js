@@ -14,11 +14,15 @@ import {
   updateBook,
 } from '../state.js';
 import {
+  MONTH_NAMES,
+  buildFuzzyDate,
   buildWishlistLinks,
   escHtml,
+  formatFuzzyDate,
   getBookRating,
   getBookSeries,
   parseExtraMeta,
+  parseFuzzyDate,
   serializeExtraMeta,
   todayISO,
 } from '../utils.js';
@@ -51,6 +55,107 @@ const STATUS_OPTS = [
 
 let metadataOpen = false;
 let lastBookId = null;
+let drawerDateModesBookId = null;
+let drawerDateModes = { started_date: null, finished_date: null };
+
+function renderFuzzyDateField({ field, label, value }) {
+  const inputId = field === 'started_date' ? 'drawer-started' : 'drawer-finished';
+  const parsed = parseFuzzyDate(value);
+  const mode = drawerDateModes[field] || parsed.precision;
+  const formatted = formatFuzzyDate(value);
+
+  const dayValue = parsed.precision === 'day' && parsed.iso ? parsed.iso : '';
+  const monthIdx = parsed.month ? Number.parseInt(parsed.month, 10) : 0;
+
+  let inputHtml = '';
+  if (mode === 'year') {
+    inputHtml = `
+      <input
+        id="${inputId}"
+        class="mono"
+        type="number"
+        inputmode="numeric"
+        min="1000"
+        max="2999"
+        data-fuzzy-year-only="${field}"
+        value="${escHtml(parsed.year)}"
+        placeholder="YYYY (e.g. 2024)"
+      >
+    `;
+  } else if (mode === 'month') {
+    inputHtml = `
+      <div class="fuzzy-date-month-row">
+        <select id="${inputId}" data-fuzzy-month="${field}" aria-label="${escHtml(label)} month">
+          <option value="">Month…</option>
+          ${MONTH_NAMES.map((mName, idx) => {
+            const mVal = String(idx + 1).padStart(2, '0');
+            return `<option value="${mVal}" ${monthIdx === idx + 1 ? 'selected' : ''}>${mName}</option>`;
+          }).join('')}
+        </select>
+        <input
+          id="${inputId}-year"
+          class="mono"
+          type="number"
+          inputmode="numeric"
+          min="1000"
+          max="2999"
+          data-fuzzy-month-year="${field}"
+          value="${escHtml(parsed.year)}"
+          placeholder="YYYY"
+          aria-label="${escHtml(label)} year"
+        >
+      </div>
+    `;
+  } else {
+    inputHtml = `
+      <input
+        id="${inputId}"
+        class="mono"
+        type="date"
+        data-fuzzy-day="${field}"
+        value="${escHtml(dayValue)}"
+      >
+    `;
+  }
+
+  return `
+    <div class="field-group field-group--full">
+      <div class="field-label-row" style="flex-wrap:wrap;gap:6px;">
+        <div style="display:inline-flex;align-items:center;gap:6px;min-width:0;">
+          <label for="${inputId}">${escHtml(label)}</label>
+          ${
+            formatted
+              ? `<span class="mono" style="font-size:11px;color:var(--text-muted);">${escHtml(formatted)}</span>`
+              : ''
+          }
+        </div>
+        <div class="fuzzy-date-controls">
+          <div class="date-precision-group" role="group" aria-label="${escHtml(label)} precision">
+            ${['day', 'month', 'year']
+              .map(
+                (p) => `
+              <button
+                type="button"
+                class="date-precision-btn ${mode === p ? 'active' : ''}"
+                data-date-precision="${field}"
+                data-precision="${p}"
+              >${p[0].toUpperCase()}${p.slice(1)}</button>
+            `
+              )
+              .join('')}
+          </div>
+          <button type="button" class="today-shortcut-btn" data-set-today="${field}">Today</button>
+          ${
+            value
+              ? `<button type="button" class="today-shortcut-btn" data-clear-date="${field}" title="Clear ${escHtml(label)} date" aria-label="Clear ${escHtml(label)} date">×</button>`
+              : ''
+          }
+        </div>
+      </div>
+      ${inputHtml}
+    </div>
+  `;
+}
 
 export function renderDrawer() {
   const mount = document.getElementById('drawer-mount');
@@ -67,6 +172,10 @@ export function renderDrawer() {
   if (bookId !== lastBookId) {
     metadataOpen = false;
     lastBookId = bookId;
+  }
+  if (bookId !== drawerDateModesBookId) {
+    drawerDateModesBookId = bookId;
+    drawerDateModes = { started_date: null, finished_date: null };
   }
 
   const book = bookId ? state.books.get(bookId) : null;
@@ -246,21 +355,8 @@ export function renderDrawer() {
                 <input id="drawer-notebook" class="mono" type="text" data-core-field="notebook_ref" value="${escHtml(book.notebook_ref || '')}" placeholder="e.g. NB 2, pp. 14, 38">
               </div>
 
-              <div class="field-group">
-                <div class="field-label-row">
-                  <label for="drawer-started">Started</label>
-                  <button type="button" class="today-shortcut-btn" data-set-today="started_date">Today</button>
-                </div>
-                <input id="drawer-started" class="mono" type="date" data-core-field="started_date" value="${escHtml(book.started_date || '')}">
-              </div>
-
-              <div class="field-group">
-                <div class="field-label-row">
-                  <label for="drawer-finished">Finished</label>
-                  <button type="button" class="today-shortcut-btn" data-set-today="finished_date">Today</button>
-                </div>
-                <input id="drawer-finished" class="mono" type="date" data-core-field="finished_date" value="${escHtml(book.finished_date || '')}">
-              </div>
+              ${renderFuzzyDateField({ field: 'started_date', label: 'Started', value: book.started_date || '' })}
+              ${renderFuzzyDateField({ field: 'finished_date', label: 'Finished', value: book.finished_date || '' })}
 
               <div class="field-group field-group--full">
                 <label for="drawer-rec-by">Recommended By</label>
@@ -462,19 +558,125 @@ export function renderDrawer() {
     btn.addEventListener('click', async () => {
       const field = btn.dataset.setToday;
       const today = todayISO();
+      drawerDateModes[field] = 'day';
       await updateBook(book.id, { [field]: today });
       flashSaved();
     });
   });
 
-  const finishedInput = mount.querySelector('#drawer-finished');
-  finishedInput?.addEventListener('click', async () => {
-    if (!finishedInput.value && !book.finished_date) {
+  mount.querySelectorAll('[data-clear-date]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const field = btn.dataset.clearDate;
+      await updateBook(book.id, { [field]: null });
+      flashSaved();
+    });
+  });
+
+  mount.querySelectorAll('[data-date-precision]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const field = btn.dataset.datePrecision;
+      const nextPrecision = btn.dataset.precision;
+      drawerDateModes[field] = nextPrecision;
+
+      const parsed = parseFuzzyDate(book[field]);
+      if (parsed.iso && nextPrecision === 'year' && parsed.precision !== 'year') {
+        const coerced = buildFuzzyDate({ year: parsed.year, precision: 'year' });
+        if (coerced && coerced !== book[field]) {
+          await updateBook(book.id, { [field]: coerced });
+          flashSaved();
+          return;
+        }
+      } else if (parsed.iso && nextPrecision === 'month' && parsed.precision === 'day') {
+        const coerced = buildFuzzyDate({
+          year: parsed.year,
+          month: parsed.month,
+          precision: 'month',
+        });
+        if (coerced && coerced !== book[field]) {
+          await updateBook(book.id, { [field]: coerced });
+          flashSaved();
+          return;
+        }
+      }
+
+      renderDrawer();
+    });
+  });
+
+  const finishedDayInput = mount.querySelector('#drawer-finished[data-fuzzy-day="finished_date"]');
+  finishedDayInput?.addEventListener('click', async () => {
+    if (!finishedDayInput.value && !book.finished_date) {
       const today = todayISO();
-      finishedInput.value = today;
+      finishedDayInput.value = today;
       await updateBook(book.id, { finished_date: today });
       flashSaved();
     }
+  });
+
+  mount.querySelectorAll('[data-fuzzy-day]').forEach((input) => {
+    const field = input.dataset.fuzzyDay;
+    input.addEventListener('change', async () => {
+      const val = input.value || null;
+      if ((book[field] || null) === val) return;
+      await updateBook(book.id, { [field]: val });
+      flashSaved();
+    });
+  });
+
+  mount.querySelectorAll('[data-fuzzy-month]').forEach((sel) => {
+    const field = sel.dataset.fuzzyMonth;
+    const yearEl = mount.querySelector(`[data-fuzzy-month-year="${field}"]`);
+    const commitMonth = async () => {
+      const month = sel.value;
+      if (!month) {
+        if (book[field]) {
+          await updateBook(book.id, { [field]: null });
+          flashSaved();
+        }
+        return;
+      }
+      let year = yearEl?.value.trim() || '';
+      if (!/^\d{4}$/.test(year)) {
+        year = String(new Date().getFullYear());
+        if (yearEl) yearEl.value = year;
+      }
+      const nextIso = buildFuzzyDate({ year, month, precision: 'month' });
+      if ((book[field] || null) === nextIso) return;
+      await updateBook(book.id, { [field]: nextIso });
+      flashSaved();
+    };
+    sel.addEventListener('change', commitMonth);
+    yearEl?.addEventListener('blur', () => {
+      if (sel.value || !yearEl.value.trim()) commitMonth();
+    });
+    yearEl?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        yearEl.blur();
+      }
+    });
+  });
+
+  mount.querySelectorAll('[data-fuzzy-year-only]').forEach((input) => {
+    const field = input.dataset.fuzzyYearOnly;
+    const commitYear = async () => {
+      const raw = input.value.trim();
+      const nextIso = raw ? buildFuzzyDate({ year: raw, precision: 'year' }) : null;
+      if (raw && !nextIso) {
+        input.value = parseFuzzyDate(book[field]).year;
+        return;
+      }
+      if ((book[field] || null) === nextIso) return;
+      await updateBook(book.id, { [field]: nextIso });
+      flashSaved();
+    };
+    input.addEventListener('blur', commitYear);
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        input.blur();
+      }
+    });
   });
 
   mount.querySelectorAll('[data-core-field]').forEach((input) => {

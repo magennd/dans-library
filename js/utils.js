@@ -1,4 +1,146 @@
-export const APP_VERSION = '0.5.1';
+export const APP_VERSION = '0.5.2';
+
+export const MONTH_NAMES = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+const FULL_MONTH_LOOKUP = {
+  jan: 1,
+  january: 1,
+  feb: 2,
+  february: 2,
+  mar: 3,
+  march: 3,
+  apr: 4,
+  april: 4,
+  may: 5,
+  jun: 6,
+  june: 6,
+  jul: 7,
+  july: 7,
+  aug: 8,
+  august: 8,
+  sep: 9,
+  sept: 9,
+  september: 9,
+  oct: 10,
+  october: 10,
+  nov: 11,
+  november: 11,
+  dec: 12,
+  december: 12,
+};
+
+function daysInMonth(year, month) {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+export function getFuzzyDatePrecision(raw) {
+  const s = String(raw ?? '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return 'day';
+  if (/^\d{4}-\d{2}$/.test(s)) return 'month';
+  if (/^\d{4}$/.test(s)) return 'year';
+  return 'day';
+}
+
+export function normalizeFuzzyDate(raw) {
+  const s = String(raw ?? '').trim();
+  if (!s) return null;
+
+  if (/^\d{4}$/.test(s)) {
+    const y = Number.parseInt(s, 10);
+    return y >= 1000 && y <= 2999 ? s : null;
+  }
+
+  const ymMatch = s.match(/^(\d{4})-(\d{1,2})$/);
+  if (ymMatch) {
+    const y = Number.parseInt(ymMatch[1], 10);
+    const m = Number.parseInt(ymMatch[2], 10);
+    if (y >= 1000 && y <= 2999 && m >= 1 && m <= 12) {
+      return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}`;
+    }
+    return null;
+  }
+
+  const ymdMatch = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (ymdMatch) {
+    const y = Number.parseInt(ymdMatch[1], 10);
+    const m = Number.parseInt(ymdMatch[2], 10);
+    const d = Number.parseInt(ymdMatch[3], 10);
+    if (y >= 1000 && y <= 2999 && m >= 1 && m <= 12 && d >= 1 && d <= daysInMonth(y, m)) {
+      return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+    return null;
+  }
+
+  const namedMonthMatch = s.match(/^([A-Za-z]+)\s+(\d{4})$/);
+  if (namedMonthMatch) {
+    const m = FULL_MONTH_LOOKUP[namedMonthMatch[1].toLowerCase()];
+    const y = Number.parseInt(namedMonthMatch[2], 10);
+    if (m && y >= 1000 && y <= 2999) {
+      return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}`;
+    }
+  }
+
+  return null;
+}
+
+export function parseFuzzyDate(raw) {
+  const iso = normalizeFuzzyDate(raw);
+  if (!iso) {
+    return { iso: null, precision: 'day', year: '', month: '', day: '' };
+  }
+  const parts = iso.split('-');
+  const precision = getFuzzyDatePrecision(iso);
+  return {
+    iso,
+    precision,
+    year: parts[0] || '',
+    month: parts[1] || '',
+    day: parts[2] || '',
+  };
+}
+
+export function buildFuzzyDate({ year, month = '', day = '', precision = 'day' }) {
+  const yNum = Number.parseInt(String(year ?? '').trim(), 10);
+  if (!Number.isFinite(yNum) || yNum < 1000 || yNum > 2999) return null;
+  const yStr = String(yNum).padStart(4, '0');
+
+  if (precision === 'year') return yStr;
+
+  const mNum = Number.parseInt(String(month ?? '').trim(), 10);
+  if (!Number.isFinite(mNum) || mNum < 1 || mNum > 12) return null;
+  const mStr = String(mNum).padStart(2, '0');
+
+  if (precision === 'month') return `${yStr}-${mStr}`;
+
+  const dNum = Number.parseInt(String(day ?? '').trim(), 10);
+  if (!Number.isFinite(dNum) || dNum < 1) return null;
+  const clampedDay = Math.min(dNum, daysInMonth(yNum, mNum));
+  const dStr = String(clampedDay).padStart(2, '0');
+  return `${yStr}-${mStr}-${dStr}`;
+}
+
+export function formatFuzzyDate(raw) {
+  const { iso, precision, year, month, day } = parseFuzzyDate(raw);
+  if (!iso) return '';
+  if (precision === 'year') return year;
+  const monthLabel = MONTH_NAMES[Number.parseInt(month, 10) - 1] || month;
+  if (precision === 'month') return `${monthLabel} ${year}`;
+  const dayNum = Number.parseInt(day, 10);
+  return `${dayNum} ${monthLabel} ${year}`;
+}
 
 export function generateUUID() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {

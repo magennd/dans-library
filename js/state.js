@@ -5,6 +5,7 @@ import {
   generateUUID,
   getBookRating,
   getBookSeries,
+  normalizeFuzzyDate,
   normalizeIsbn,
   normalizeRating,
   nowISO,
@@ -369,6 +370,12 @@ export async function updateBook(bookId, patch, options = {}) {
   if ('extra_meta' in patch && typeof patch.extra_meta !== 'string') {
     next.extra_meta = serializeExtraMeta(patch.extra_meta);
   }
+  if ('started_date' in patch) {
+    next.started_date = normalizeFuzzyDate(patch.started_date);
+  }
+  if ('finished_date' in patch) {
+    next.finished_date = normalizeFuzzyDate(patch.finished_date);
+  }
 
   state.books.set(bookId, next);
   notify();
@@ -397,7 +404,7 @@ export async function setBookStatus(bookId, newStatus) {
   if (newStatus === 'reading' && !existing.started_date) {
     patch.started_date = todayISO();
   }
-  if (newStatus === 'read') {
+  if (newStatus === 'read' && !existing.finished_date) {
     patch.finished_date = todayISO();
   }
 
