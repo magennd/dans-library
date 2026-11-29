@@ -1,0 +1,43 @@
+:root {
+  /* Surfaces */
+  --bg-canvas: #18181b;        /* Main app background */
+  --bg-surface: #202025;       /* Sidebar, book cards, drawers */
+  --bg-elevated: #28282f;      /* Inputs, hover states, active pills */
+  --bg-overlay: rgba(14, 14, 17, 0.78);
+
+  /* Borders */
+  --border-subtle: #2e2e36;
+  --border-strong: #42424d;
+
+  /* Text (warm off-whites to prevent serif halation) */
+  --text-primary: #f2f1ed;
+  --text-secondary: #b4b2aa;
+  --text-muted: #7c7a74;
+
+  /* Brand & Interactive Accents */
+  --accent-primary: #3584e4;   /* Primary CTAs (Scan/Add, Save) */
+  --accent-primary-hover: #4a93eb;
+  --accent-primary-bg: rgba(53, 132, 228, 0.14);
+  --accent-danger: #f87171;    /* Delete field / remove book */
+  --accent-danger-bg: rgba(248, 113, 113, 0.14);
+
+  /* Semantic Book Status Colors */
+  --status-reading: #38bdf8;   /* Sky blue — actively reading */
+  --status-reading-bg: rgba(56, 189, 248, 0.14);
+  --status-unread: #a78bfa;    /* Soft violet — owned, on shelf */
+  --status-unread-bg: rgba(167, 139, 250, 0.14);
+  --status-read: #34d399;      /* Emerald — finished */
+  --status-read-bg: rgba(52, 211, 153, 0.14);
+  --status-wishlist: #fbbf24;  /* Warm amber — reading list / wanted */
+  --status-wishlist-bg: rgba(251, 191, 36, 0.14);
+
+  /* Typography */
+  --font-display: 'Bree Serif', Georgia, serif;
+  --font-body: 'Noto Sans', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* Radii & Spacing */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+}

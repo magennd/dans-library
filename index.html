@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Dan's Library</title>
+  <meta name="description" content="Personal library catalog and reading list">
+  <meta name="theme-color" content="#18181b">
+
+  <!-- iOS PWA Meta Tags -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Dan's Library">
+  <link rel="apple-touch-icon" href="./icons/icon-180.png">
+
+  <!-- PWA Manifest & Icons -->
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
+
+  <!-- Editorial Typography: Bree Serif, Noto Sans, JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bree+Serif&family=JetBrains+Mono:wght@400;500&family=Noto+Sans:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
+
+  <!-- Modular Vanilla CSS -->
+  <link rel="stylesheet" href="./css/tokens.css">
+  <link rel="stylesheet" href="./css/base.css">
+  <link rel="stylesheet" href="./css/layout.css">
+  <link rel="stylesheet" href="./css/components.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Mobile Drawer Backdrop -->
+    <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+
+    <!-- Left Sidebar (Fixed 240px on Desktop, Slide-Out Drawer on Mobile) -->
+    <aside id="sidebar" class="sidebar" aria-label="Library navigation"></aside>
+
+    <!-- Main Workspace -->
+    <main class="main-workspace" id="main-workspace">
+      <!-- Sticky Top Bar -->
+      <header class="top-bar">
+        <div class="top-bar-inner">
+          <button
+            type="button"
+            id="mobile-menu-btn"
+            class="icon-btn mobile-only"
+            aria-label="Open navigation menu"
+            aria-controls="sidebar"
+            aria-expanded="false"
+          ></button>
+
+          <div class="search-field-wrap">
+            <span class="search-icon" aria-hidden="true"></span>
+            <input
+              type="search"
+              id="search-input"
+              class="search-input"
+              placeholder="Search title, author, ISBN, shelf, notes…"
+              autocomplete="off"
+              spellcheck="false"
+              aria-label="Search library"
+            >
+            <button
+              type="button"
+              id="search-clear-btn"
+              class="search-clear-btn"
+              aria-label="Clear search"
+              hidden
+            >×</button>
+            <kbd class="kbd-hint desktop-only" aria-hidden="true">/</kbd>
+          </div>
+
+          <div class="top-bar-controls">
+            <label class="sr-only" for="sort-select">Sort books by</label>
+            <select id="sort-select" class="select-control" aria-label="Sort books">
+              <option value="recent">Recently Added</option>
+              <option value="title">Title (A–Z)</option>
+              <option value="author">Author (A–Z)</option>
+              <option value="year">Edition Year</option>
+              <option value="rating">Highest Rated</option>
+            </select>
+
+            <div class="segmented-toggle" role="group" aria-label="View mode">
+              <button
+                type="button"
+                id="view-grid-btn"
+                class="segmented-btn"
+                data-view="grid"
+                aria-label="Grid view"
+                aria-pressed="true"
+              ></button>
+              <button
+                type="button"
+                id="view-list-btn"
+                class="segmented-btn"
+                data-view="list"
+                aria-label="List view"
+                aria-pressed="false"
+              ></button>
+            </div>
+
+            <button type="button" id="add-scan-btn" class="btn btn-primary desktop-only">
+              + Add / Scan
+            </button>
+          </div>
+        </div>
+
+        <!-- Mobile Horizontal Status Filter Pills -->
+        <nav id="mobile-status-bar" class="mobile-status-bar mobile-only" aria-label="Filter by reading status"></nav>
+      </header>
+
+      <!-- Paint Mode Banner -->
+      <div id="paint-bar-mount"></div>
+
+      <!-- Workspace Content -->
+      <div class="workspace-inner">
+        <div id="pocket-check-mount"></div>
+        <section id="reading-strip-mount" aria-label="Currently Reading"></section>
+        <div id="active-filters-mount"></div>
+        <section id="catalog-mount" aria-label="Book catalog"></section>
+      </div>
+    </main>
+  </div>
+
+  <!-- Mobile Sticky Bottom Bar -->
+  <div id="mobile-bottom-bar" class="mobile-bottom-bar mobile-only">
+    <button type="button" id="mobile-scan-btn" class="btn btn-primary mobile-action-btn">
+      Scan ISBN
+    </button>
+    <button type="button" id="mobile-add-btn" class="btn btn-secondary mobile-action-btn">
+      + Add Title
+    </button>
+  </div>
+
+  <!-- Overlays & Transient UI Mounts -->
+  <div id="drawer-mount"></div>
+  <div id="modal-mount"></div>
+  <div id="cover-picker-mount"></div>
+  <div id="share-mount"></div>
+  <div id="autolist-mount"></div>
+  <div id="popover-mount"></div>
+  <div id="toast-mount" aria-live="polite" aria-atomic="true"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

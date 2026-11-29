@@ -1,0 +1,13 @@
+# OS & Editor files
+.DS_Store
+Thumbs.db
+*~
+.vscode/
+
+# Personal library exports & secrets (never commit to public GitHub Pages)
+*.csv
+*.env
+.env*
+*backup*.json
+*.sqlite
+*.db

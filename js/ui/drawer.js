@@ -1,0 +1,603 @@
+import {
+  deleteBook,
+  ensureTag,
+  getAllSeriesWithCounts,
+  getAllTagsWithCounts,
+  getBookTags,
+  setBookSeries,
+  setBookStatus,
+  setFilter,
+  setSelectedBook,
+  state,
+  toggleBookTag,
+  toggleTagPinned,
+  updateBook,
+} from '../state.js';
+import {
+  buildWishlistLinks,
+  escHtml,
+  getBookRating,
+  getBookSeries,
+  parseExtraMeta,
+  serializeExtraMeta,
+  todayISO,
+} from '../utils.js';
+import {
+  attachCoverErrorHandlers,
+  bindCoverActionHandlers,
+  renderCover,
+  renderCoverCornerActions,
+} from './cover.js';
+import {
+  iconChevronLeft,
+  iconChevronRight,
+  iconClose,
+  iconExternal,
+  iconLayers,
+  iconPin,
+  iconShare,
+  statusIcon,
+} from './icons.js';
+import { openShareModal } from './modal-share.js';
+import { bindRatingHandlers, renderRatingControl } from './rating.js';
+
+const STATUS_OPTS = [
+  { key: 'wishlist', label: 'Wishlist' },
+  { key: 'unread', label: 'Unread' },
+  { key: 'reading', label: 'Reading' },
+  { key: 'read', label: 'Read' },
+];
+
+let metadataOpen = false;
+let lastBookId = null;
+
+export function renderDrawer() {
+  const mount = document.getElementById('drawer-mount');
+  if (!mount) return;
+
+  const prevActive = document.activeElement;
+  const activeId = prevActive && mount.contains(prevActive) ? prevActive.id : null;
+  const activeSelStart =
+    prevActive && typeof prevActive.selectionStart === 'number'
+      ? prevActive.selectionStart
+      : null;
+
+  const bookId = state.selectedBookId;
+  if (bookId !== lastBookId) {
+    metadataOpen = false;
+    lastBookId = bookId;
+  }
+
+  const book = bookId ? state.books.get(bookId) : null;
+  if (!book) {
+    mount.innerHTML = '';
+    return;
+  }
+
+  const attachedTags = getBookTags(book.id);
+  const allTags = getAllTagsWithCounts();
+  const attachedSet = new Set(attachedTags.map((t) => t.id));
+  const extraObj = parseExtraMeta(book.extra_meta);
+  const RESERVED_META_KEYS = new Set(['rating', 'series', 'series_index']);
+  const extraEntries = Object.entries(extraObj).filter(([k]) => !RESERVED_META_KEYS.has(k));
+  const rating = getBookRating(book);
+  const series = getBookSeries(book);
+  const allSeries = getAllSeriesWithCounts();
+  const seriesEntry = series
+    ? allSeries.find((s) => s.name.toLowerCase() === series.name.toLowerCase())
+    : null;
+  const wishlistLinks = book.status === 'wishlist' ? buildWishlistLinks(book) : [];
+
+  mount.innerHTML = `
+    <div class="drawer-backdrop" id="drawer-backdrop">
+      <aside class="drawer-panel ${metadataOpen ? 'meta-open' : ''}" role="dialog" aria-modal="true" aria-label="Book details">
+        <header class="drawer-header">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <h2 class="font-display" style="font-size:1.15rem;">Book Details</h2>
+            <span class="drawer-save-pill" id="drawer-save-indicator" hidden>Saved</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button
+              type="button"
+              class="icon-btn"
+              id="drawer-share-btn"
+              title="Share book"
+              aria-label="Share ${escHtml(book.title)}"
+            >
+              ${iconShare(16)}
+            </button>
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm"
+              id="drawer-meta-toggle-btn"
+              aria-expanded="${metadataOpen ? 'true' : 'false'}"
+              aria-controls="drawer-meta-pane"
+            >
+              <span>Metadata</span>
+              ${metadataOpen ? iconChevronLeft(14) : iconChevronRight(14)}
+            </button>
+            <button type="button" class="icon-btn" id="drawer-close-btn" aria-label="Close book details">
+              ${iconClose(18)}
+            </button>
+          </div>
+        </header>
+
+        <div class="drawer-columns">
+          <div class="drawer-main-pane">
+            <div class="drawer-hero">
+              <div class="drawer-cover-wrap">
+                ${renderCover(book, 'card')}
+                ${renderCoverCornerActions(book)}
+              </div>
+              <div style="display:flex;flex-direction:column;gap:8px;min-width:0;">
+                <div class="field-group">
+                  <label for="drawer-title">Title</label>
+                  <input id="drawer-title" type="text" data-core-field="title" value="${escHtml(book.title)}">
+                </div>
+                <div class="field-group">
+                  <label for="drawer-author">Author</label>
+                  <input id="drawer-author" type="text" data-core-field="author" value="${escHtml(book.author || '')}">
+                </div>
+              </div>
+            </div>
+
+            <div class="field-group">
+              <label>Reading Status</label>
+              <div class="drawer-status-grid">
+                ${STATUS_OPTS.map(
+                  (s) => `
+                  <button
+                    type="button"
+                    class="drawer-status-btn ${book.status === s.key ? 'active' : ''}"
+                    data-status="${s.key}"
+                    data-drawer-status="${s.key}"
+                  >
+                    ${statusIcon(s.key, 16)}
+                    <span>${s.label}</span>
+                  </button>
+                `
+                ).join('')}
+              </div>
+            </div>
+
+            <div class="field-group">
+              <label>Rating</label>
+              ${renderRatingControl(book.id, rating)}
+            </div>
+
+            <div class="field-group">
+              <div class="field-label-row">
+                <label for="drawer-series-name">Series</label>
+                ${
+                  series
+                    ? `
+                      <button
+                        type="button"
+                        class="series-pill-btn"
+                        data-drawer-filter-series="${escHtml(series.name)}"
+                        title="View all books in ${escHtml(series.name)}"
+                      >
+                        ${iconLayers(12)}
+                        <span>${escHtml(series.name)}${series.number ? ` #${escHtml(series.number)}` : ''}</span>
+                        <span class="mono" style="opacity:0.75;">(${seriesEntry?.count ?? 1})</span>
+                      </button>
+                    `
+                    : ''
+                }
+              </div>
+              <div class="series-input-row">
+                <input
+                  id="drawer-series-name"
+                  type="text"
+                  list="drawer-series-suggestions"
+                  value="${escHtml(series?.name || '')}"
+                  placeholder="Series title (optional)"
+                >
+                <input
+                  id="drawer-series-number"
+                  type="text"
+                  class="mono"
+                  value="${escHtml(series?.number || '')}"
+                  placeholder="#1"
+                  aria-label="Position in series"
+                >
+              </div>
+              <datalist id="drawer-series-suggestions">
+                ${allSeries.map((s) => `<option value="${escHtml(s.name)}"></option>`).join('')}
+              </datalist>
+            </div>
+
+            ${
+              book.status === 'wishlist'
+                ? `
+                  <div class="wishlist-actions-box">
+                    <span class="micro-label" style="color:var(--status-wishlist);">Find in UK Bookshops</span>
+                    <div class="wishlist-links-grid">
+                      ${wishlistLinks
+                        .map(
+                          (link) => `
+                          <a
+                            class="wishlist-link-btn"
+                            href="${escHtml(link.url)}"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            <span>${escHtml(link.label)}</span>
+                            ${iconExternal(12)}
+                          </a>
+                        `
+                        )
+                        .join('')}
+                    </div>
+                  </div>
+                `
+                : ''
+            }
+
+            <div class="field-grid">
+              <div class="field-group field-group--full">
+                <label for="drawer-shelf">Shelf Location</label>
+                <input id="drawer-shelf" type="text" data-core-field="shelf_location" value="${escHtml(book.shelf_location || '')}" placeholder="e.g. Front Office - Top Shelf">
+              </div>
+
+              <div class="field-group field-group--full">
+                <label for="drawer-notebook">Notebook Ref</label>
+                <input id="drawer-notebook" class="mono" type="text" data-core-field="notebook_ref" value="${escHtml(book.notebook_ref || '')}" placeholder="e.g. NB 2, pp. 14, 38">
+              </div>
+
+              <div class="field-group">
+                <div class="field-label-row">
+                  <label for="drawer-started">Started</label>
+                  <button type="button" class="today-shortcut-btn" data-set-today="started_date">Today</button>
+                </div>
+                <input id="drawer-started" class="mono" type="date" data-core-field="started_date" value="${escHtml(book.started_date || '')}">
+              </div>
+
+              <div class="field-group">
+                <div class="field-label-row">
+                  <label for="drawer-finished">Finished</label>
+                  <button type="button" class="today-shortcut-btn" data-set-today="finished_date">Today</button>
+                </div>
+                <input id="drawer-finished" class="mono" type="date" data-core-field="finished_date" value="${escHtml(book.finished_date || '')}">
+              </div>
+
+              <div class="field-group field-group--full">
+                <label for="drawer-rec-by">Recommended By</label>
+                <input id="drawer-rec-by" type="text" data-core-field="recommended_by" value="${escHtml(book.recommended_by || '')}" placeholder="Person, podcast, or article">
+              </div>
+
+              <div class="field-group field-group--full">
+                <label for="drawer-rec-notes">Recommendation Notes</label>
+                <textarea id="drawer-rec-notes" rows="3" data-core-field="recommendation_notes" style="font-style:italic;" placeholder="Why this book is on your radar…">${escHtml(book.recommendation_notes || '')}</textarea>
+              </div>
+            </div>
+
+            <!-- Tags -->
+            <div class="field-group">
+              <label>Tags &amp; Collections</label>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:4px;">
+                ${
+                  attachedTags.length
+                    ? attachedTags
+                        .map(
+                          (tag) => `
+                          <span class="filter-chip" style="padding:3px 8px;">
+                            <span>#${escHtml(tag.name)}</span>
+                            <button
+                              type="button"
+                              data-drawer-pin="${escHtml(tag.id)}"
+                              title="${tag.is_pinned ? 'Unpin from sidebar' : 'Pin to sidebar'}"
+                              style="color:${tag.is_pinned ? 'var(--accent-primary)' : 'var(--text-muted)'};display:inline-flex;"
+                            >${iconPin(12)}</button>
+                            <button
+                              type="button"
+                              class="filter-chip-remove"
+                              data-drawer-untag="${escHtml(tag.id)}"
+                              aria-label="Remove tag ${escHtml(tag.name)}"
+                            >×</button>
+                          </span>
+                        `
+                        )
+                        .join('')
+                    : `<span style="font-size:13px;color:var(--text-muted);">No tags attached</span>`
+                }
+              </div>
+              <div style="display:flex;gap:6px;">
+                <input
+                  type="text"
+                  id="drawer-new-tag-input"
+                  list="drawer-tag-suggestions"
+                  placeholder="Add tag + Enter"
+                  style="flex:1;"
+                >
+                <datalist id="drawer-tag-suggestions">
+                  ${allTags
+                    .filter((t) => !attachedSet.has(t.id))
+                    .map((t) => `<option value="${escHtml(t.name)}"></option>`)
+                    .join('')}
+                </datalist>
+                <button type="button" class="btn btn-secondary btn-sm" id="drawer-add-tag-btn">Add</button>
+              </div>
+            </div>
+
+            <div style="padding-top:10px;border-top:1px solid var(--border-subtle);display:flex;justify-content:flex-end;">
+              <button type="button" class="btn btn-danger btn-sm" id="drawer-delete-book-btn">
+                Remove Book
+              </button>
+            </div>
+          </div>
+
+          <!-- Collapsible Right Metadata Pane -->
+          <div class="drawer-meta-pane" id="drawer-meta-pane" ${metadataOpen ? '' : 'hidden'}>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <span class="micro-label">Publication &amp; Custom Metadata</span>
+              <span class="mono" style="font-size:11px;color:var(--text-muted);">
+                ID ${escHtml(book.id.slice(0, 8))}
+              </span>
+            </div>
+
+            <div class="field-grid">
+              <div class="field-group">
+                <label for="drawer-isbn">ISBN</label>
+                <input id="drawer-isbn" class="mono" type="text" data-core-field="isbn" value="${escHtml(book.isbn || '')}" placeholder="978…">
+              </div>
+              <div class="field-group">
+                <label for="drawer-year">Edition Year</label>
+                <input id="drawer-year" class="mono" type="number" data-core-field="edition_year" value="${book.edition_year ?? ''}" placeholder="YYYY">
+              </div>
+              <div class="field-group field-group--full">
+                <label for="drawer-publisher">Publisher</label>
+                <input id="drawer-publisher" type="text" data-core-field="publisher" value="${escHtml(book.publisher || '')}">
+              </div>
+              <div class="field-group field-group--full">
+                <label for="drawer-cover">Cover Image URL</label>
+                <input id="drawer-cover" type="url" data-core-field="cover_url" value="${escHtml(book.cover_url || '')}" placeholder="https://…">
+              </div>
+            </div>
+
+            <!-- Custom Fields (extra_meta) -->
+            <div class="field-group">
+              <label>Custom Fields</label>
+              <div style="display:flex;flex-direction:column;gap:6px;">
+                ${extraEntries
+                  .map(
+                    ([key, val], idx) => `
+                    <div class="extra-meta-row" data-extra-idx="${idx}">
+                      <input type="text" class="extra-key-input" data-extra-key="${escHtml(key)}" value="${escHtml(key)}" aria-label="Field name">
+                      <input type="text" class="extra-val-input" data-extra-for="${escHtml(key)}" value="${escHtml(val)}" aria-label="Field value">
+                      <button
+                        type="button"
+                        class="icon-btn"
+                        data-delete-extra="${escHtml(key)}"
+                        aria-label="Delete ${escHtml(key)} field"
+                        style="color:var(--accent-danger);"
+                      >×</button>
+                    </div>
+                  `
+                  )
+                  .join('')}
+
+                <div class="extra-meta-row" style="margin-top:4px;">
+                  <input type="text" id="new-extra-key" placeholder="Field (e.g. Translator)">
+                  <input type="text" id="new-extra-val" placeholder="Value">
+                  <button type="button" class="btn btn-secondary btn-sm" id="add-extra-btn">+ Add</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  `;
+
+  attachCoverErrorHandlers(mount);
+  bindCoverActionHandlers(mount);
+  bindRatingHandlers(mount);
+
+  const flashSaved = () => {
+    const pill = document.getElementById('drawer-save-indicator');
+    if (!pill) return;
+    pill.hidden = false;
+    clearTimeout(flashSaved.timer);
+    flashSaved.timer = setTimeout(() => {
+      const p = document.getElementById('drawer-save-indicator');
+      if (p) p.hidden = true;
+    }, 1200);
+  };
+
+  mount.querySelector('#drawer-backdrop')?.addEventListener('click', (e) => {
+    if (e.target.id === 'drawer-backdrop') setSelectedBook(null);
+  });
+  mount.querySelector('#drawer-close-btn')?.addEventListener('click', () => {
+    setSelectedBook(null);
+  });
+
+  mount.querySelector('#drawer-share-btn')?.addEventListener('click', () => {
+    openShareModal(book.id);
+  });
+
+  mount.querySelector('#drawer-meta-toggle-btn')?.addEventListener('click', () => {
+    metadataOpen = !metadataOpen;
+    renderDrawer();
+  });
+
+  mount.querySelector('[data-drawer-filter-series]')?.addEventListener('click', (e) => {
+    const seriesName = e.currentTarget.dataset.drawerFilterSeries;
+    setSelectedBook(null);
+    setFilter({
+      status: 'all',
+      tagId: null,
+      shelf: null,
+      autolistKey: null,
+      series: seriesName,
+    });
+  });
+
+  const seriesNameInput = mount.querySelector('#drawer-series-name');
+  const seriesNumInput = mount.querySelector('#drawer-series-number');
+  const commitSeries = async () => {
+    if (!seriesNameInput) return;
+    await setBookSeries(book.id, seriesNameInput.value, seriesNumInput?.value || '');
+    flashSaved();
+  };
+  seriesNameInput?.addEventListener('blur', commitSeries);
+  seriesNumInput?.addEventListener('blur', commitSeries);
+  [seriesNameInput, seriesNumInput].forEach((el) => {
+    el?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        el.blur();
+      }
+    });
+  });
+
+  mount.querySelectorAll('[data-drawer-status]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      setBookStatus(book.id, btn.dataset.drawerStatus);
+    });
+  });
+
+  mount.querySelectorAll('[data-set-today]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const field = btn.dataset.setToday;
+      const today = todayISO();
+      await updateBook(book.id, { [field]: today });
+      flashSaved();
+    });
+  });
+
+  const finishedInput = mount.querySelector('#drawer-finished');
+  finishedInput?.addEventListener('click', async () => {
+    if (!finishedInput.value && !book.finished_date) {
+      const today = todayISO();
+      finishedInput.value = today;
+      await updateBook(book.id, { finished_date: today });
+      flashSaved();
+    }
+  });
+
+  mount.querySelectorAll('[data-core-field]').forEach((input) => {
+    const field = input.dataset.coreField;
+    const eventName = input.type === 'date' ? 'change' : 'blur';
+    input.addEventListener(eventName, async () => {
+      const raw = input.value;
+      if (field === 'title' && !raw.trim()) {
+        input.value = book.title;
+        return;
+      }
+      const currentVal = book[field] ?? '';
+      if (String(currentVal) === String(raw)) return;
+      await updateBook(book.id, { [field]: raw });
+      flashSaved();
+    });
+  });
+
+  const attachTagFromInput = async () => {
+    const input = mount.querySelector('#drawer-new-tag-input');
+    const name = input?.value.trim();
+    if (!name) return;
+    const tag = await ensureTag(name);
+    if (tag && !(state.bookTags.get(book.id)?.has(tag.id))) {
+      await toggleBookTag(book.id, tag.id);
+    }
+  };
+
+  mount.querySelector('#drawer-add-tag-btn')?.addEventListener('click', attachTagFromInput);
+  mount.querySelector('#drawer-new-tag-input')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      attachTagFromInput();
+    }
+  });
+
+  mount.querySelectorAll('[data-drawer-untag]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      toggleBookTag(book.id, btn.dataset.drawerUntag);
+    });
+  });
+
+  mount.querySelectorAll('[data-drawer-pin]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      toggleTagPinned(btn.dataset.drawerPin);
+    });
+  });
+
+  mount.querySelectorAll('[data-delete-extra]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.dataset.deleteExtra;
+      const next = { ...parseExtraMeta(book.extra_meta) };
+      delete next[key];
+      updateBook(
+        book.id,
+        { extra_meta: serializeExtraMeta(next) },
+        { recordUndo: true, undoLabel: `Removed "${key}" field` }
+      );
+    });
+  });
+
+  mount.querySelectorAll('.extra-meta-row[data-extra-idx]').forEach((row) => {
+    const keyInput = row.querySelector('.extra-key-input');
+    const valInput = row.querySelector('.extra-val-input');
+    const origKey = keyInput.dataset.extraKey;
+
+    const commitExtraEdit = async () => {
+      const newKey = keyInput.value.trim();
+      const newVal = valInput.value;
+      if (!newKey || RESERVED_META_KEYS.has(newKey)) {
+        keyInput.value = origKey;
+        return;
+      }
+      const current = parseExtraMeta(book.extra_meta);
+      if (newKey === origKey && current[origKey] === newVal) return;
+      const next = {};
+      for (const [k, v] of Object.entries(current)) {
+        if (k === origKey) {
+          next[newKey] = newVal;
+        } else {
+          next[k] = v;
+        }
+      }
+      await updateBook(book.id, { extra_meta: serializeExtraMeta(next) });
+      flashSaved();
+    };
+
+    keyInput.addEventListener('blur', commitExtraEdit);
+    valInput.addEventListener('blur', commitExtraEdit);
+  });
+
+  const addExtraField = async () => {
+    const kEl = mount.querySelector('#new-extra-key');
+    const vEl = mount.querySelector('#new-extra-val');
+    const k = kEl?.value.trim();
+    const v = vEl?.value ?? '';
+    if (!k || RESERVED_META_KEYS.has(k)) return;
+    const next = { ...parseExtraMeta(book.extra_meta), [k]: v };
+    await updateBook(book.id, { extra_meta: serializeExtraMeta(next) });
+  };
+
+  mount.querySelector('#add-extra-btn')?.addEventListener('click', addExtraField);
+  mount.querySelector('#new-extra-val')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addExtraField();
+    }
+  });
+
+  mount.querySelector('#drawer-delete-book-btn')?.addEventListener('click', () => {
+    deleteBook(book.id);
+  });
+
+  if (activeId) {
+    const nextFocus = document.getElementById(activeId);
+    if (nextFocus) {
+      nextFocus.focus();
+      if (activeSelStart !== null && typeof nextFocus.setSelectionRange === 'function') {
+        try {
+          nextFocus.setSelectionRange(activeSelStart, activeSelStart);
+        } catch {
+          // Ignore inputs that don't support setSelectionRange
+        }
+      }
+    }
+  }
+}
