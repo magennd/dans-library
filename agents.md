@@ -18,8 +18,8 @@
 - **Local Cache (Primary Read Layer):** Browser `IndexedDB` (`books`, `tags`, `book_tags`, `sync_queue`, `meta`) stores the entire library locally. `meta.autolists` stores user-defined smart list rules locally.
 - **Cloud Database (Sync Layer):** Turso libSQL/SQLite accessed via **native `fetch` to Turso's official `/v2/pipeline` HTTP API** in `js/sync.js` (do **not** use `@libsql/client/web`).
   - *Important Turso HTTP detail:* Integer arguments in `/v2/pipeline` statements MUST be sent as decimal strings (`{ type: 'integer', value: String(val) }`), not JSON numbers.
-- **Credential Vault (`js/crypto.js`):** Turso Database URL + Auth Token are entered in **Settings** and encrypted locally in `localStorage` using the **Web Crypto API** (`PBKDF2` 250k SHA-256 iterations + `AES-GCM`).
-- **Offline Service Worker (`sw.js`):** Caches all local shell files in `SHELL_CACHE` (network-first with cache fallback) and caches covers, Google Fonts, `cdn.jsdelivr.net`, and `esm.sh` assets in `MEDIA_CACHE`.
+- **Credential Storage (`js/crypto.js`):** Turso Database URL + Auth Token (and optional Google Books API key) are entered in **Settings** and stored locally in browser `localStorage` so sync stays connected automatically across sessions/restarts (never hardcoded in source control). Includes one-time migration (`decryptLegacyVault`) from older PBKDF2/AES-GCM encrypted vaults.
+- **Offline Service Worker (`sw.js`):** Caches all local shell files in `SHELL_CACHE` (network-first with cache fallback) and caches covers (including Open Library, Google Books, Goodreads, and Apple Books `mzstatic.com`), Google Fonts, `cdn.jsdelivr.net`, and `esm.sh` assets in `MEDIA_CACHE`.
 
 ---
 
@@ -65,7 +65,7 @@ CREATE INDEX IF NOT EXISTS idx_books_isbn ON books(isbn);
 ```
 
 - **Status Values:** Exactly 5 allowed values: `'wishlist'`, `'unread'`, `'reading'`, `'read'`, `'abandoned'`. (`js/sync.js` automatically inspects `sqlite_master` on connect/sync and migrates legacy 4-status `books` tables via `books_new` if `'abandoned'` is missing from the `CHECK` constraint.)
-- **Zero-Schema-Change `extra_meta` Reserved Keys:** `rating` (0.5–5.0 string), `series` (string), `series_index` (string/number), and `language` (ISO-639-1 code string) live inside `extra_meta` JSON and are filtered out of raw custom key-value rows via `RESERVED_META_KEYS` in `js/ui/drawer.js`.
+- **Zero-Schema-Change `extra_meta` Reserved Keys:** `rating` (0.5–5.0 string), `series` (string), `series_index` (string/number), `language` (ISO-639-1 code string), `editor` (string), and `translator` (string) live inside `extra_meta` JSON and are filtered out of raw custom key-value rows via `RESERVED_META_KEYS` in `js/ui/drawer.js`.
 
 ---
 
@@ -74,9 +74,9 @@ CREATE INDEX IF NOT EXISTS idx_books_isbn ON books(isbn);
    - Unified `navigator.mediaDevices.getUserMedia` pipeline requesting `1080p` ideal resolution with continuous autofocus where supported and fallback constraints for older webcams.
    - Captures alternating center-band crop + full-frame passes onto an offscreen `<canvas>` (`{ willReadFrequently: true }`) and decodes `ean_13`, `ean_8`, `upc_a`, `upc_e` via the **`barcode-detector` (`zxing-cpp` WebAssembly)** ponyfill (loaded from `cdn.jsdelivr.net` / `esm.sh` and cached by `sw.js`), or native `BarcodeDetector` when supported with automatic live fallback to WASM on errors.
    - Extracts book ISBNs cleanly (trimming 2-/5-digit EAN add-on suffixes on `978`/`979` barcodes), gives audio/visual/haptic feedback on detection, exposes a camera `<select>` (`enumerateDevices()`), supports a **Scan Photo** (`<input type="file" capture="environment">`) fallback, and auto-submits USB hardware scanners via `Enter` in `#scan-isbn-input`.
-2. **Two-Tier Metadata Lookup (`js/metadata.js`):**
-   - **Primary — Open Library API:** ISBN lookup (`bibkeys=ISBN:...`), title/author search, work editions list, and high-res cover retrieval (`covers.openlibrary.org`).
-   - **Fallback — Google Books API:** Used when Open Library lacks a match or cover image.
+2. **Multi-Source Metadata & ISBN-First Cover Lookup (`js/metadata.js`, `js/ui/modal-cover-picker.js`):**
+   - **ISBN Scan Metadata Pipeline:** Queries Open Library (`/api/books` + `/isbn/{isbn}.json` across ISBN-10/13 variants) → Google Books (with optional user-supplied API key in Settings and `429` rate-limit feedback) → Apple Books (JSONP via `itunes.apple.com` for brand-new commercial releases) → Crossref (`api.crossref.org` for recent academic/non-fiction books).
+   - **Language-Appropriate, ISBN-First Cover Search:** Automatic fetches and the Cover Chooser always search by **ISBN first**; widening to `title + author` requires an explicit click in the Cover Chooser. Effective language is resolved from `extra_meta.language`, inferred from unambiguous ISBN group prefixes (`inferLanguageFromIsbn`), or defaulted to English (`en`), and wrong-language candidates are filtered/penalized in title+author searches.
    - **Editable & Deletable Fields:** API results only pre-fill forms; users can edit any core column or custom `extra_meta` key-value pair afterwards.
 3. **CSV / JSON Bulk Import & Enrichment (`js/importer.js`, `js/ui/modal-add.js`):**
    - Full RFC-4180 CSV parser supporting Libib CSV exports (`title`, `creators`, `ean_isbn13`, `upc_isbn10`, `publisher`, `publish_date`, `tags`, `group`, `notes`, `rating`, `review`, `length`, `status`, `began`, `completed`, `added`, optional `description`).

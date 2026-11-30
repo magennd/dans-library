@@ -1,7 +1,7 @@
-import { fetchEditionCover } from '../metadata.js';
+import { fetchEditionCover, isValidIsbn } from '../metadata.js';
 import { state, updateBook } from '../state.js';
 import { showUndoToast } from '../undo.js';
-import { escHtml, hashString } from '../utils.js';
+import { escHtml, getBookPrimaryCreator, hashString } from '../utils.js';
 import { iconImages, iconSparkle } from './icons.js';
 import { openCoverPicker } from './modal-cover-picker.js';
 
@@ -19,10 +19,11 @@ const COVER_PALETTES = [
 export function renderFallbackCover(book, compact = false) {
   const idx = hashString(`${book.title}|${book.author}`) % COVER_PALETTES.length;
   const bg = COVER_PALETTES[idx];
+  const creator = getBookPrimaryCreator(book);
   return `
     <div class="cover-fallback ${compact ? 'cover-fallback--compact' : ''}" style="background:${bg};">
       <div class="cover-fallback-title">${escHtml(book.title)}</div>
-      ${book.author ? `<div class="cover-fallback-author">${escHtml(book.author)}</div>` : ''}
+      ${creator ? `<div class="cover-fallback-author">${escHtml(creator)}</div>` : ''}
     </div>
   `;
 }
@@ -114,13 +115,17 @@ export function bindCoverActionHandlers(root = document) {
       btn.classList.add('is-loading');
       btn.disabled = true;
       try {
-        const url = await fetchEditionCover(book);
+        const hasIsbn = isValidIsbn(book.isbn);
+        const url = await fetchEditionCover(book, { isbnOnly: hasIsbn });
         if (url) {
           await updateBook(
             bookId,
             { cover_url: url },
             { recordUndo: true, undoLabel: `Fetched cover for "${book.title}"` }
           );
+        } else if (hasIsbn) {
+          showUndoToast(`No cover found for ISBN ${book.isbn}`, null);
+          openCoverPicker(bookId, { preloadedIsbnCandidates: [] });
         } else {
           showUndoToast(`No edition cover found for "${book.title}"`, null);
           openCoverPicker(bookId);

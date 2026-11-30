@@ -12,6 +12,7 @@ import {
 import {
   fetchEditionCover,
   fetchWorkEditions,
+  getLastLookupNotice,
   isValidIsbn,
   lookupBookByIsbn,
   searchBooksByTitle,
@@ -45,7 +46,9 @@ import {
   normalizeIsbn,
   normalizeLanguageCode,
   parseExtraMeta,
+  withBookEditor,
   withBookLanguage,
+  withBookTranslator,
 } from '../utils.js';
 import { attachCoverErrorHandlers, renderCover } from './cover.js';
 import { iconChevronLeft, iconClose, iconSearch } from './icons.js';
@@ -450,7 +453,10 @@ async function runIsbnLookup(rawIsbn) {
     const found = await lookupBookByIsbn(isbn);
     modalState.scan.loading = false;
     if (!found) {
-      modalState.scan.error = `No match found on Open Library or Google Books for ISBN ${isbn}.`;
+      const notice = getLastLookupNotice();
+      modalState.scan.error =
+        `No match found across Open Library, Google Books, Apple Books, or Crossref for ISBN ${isbn}.` +
+        (notice ? ` ${notice}` : '');
     } else {
       modalState.scan.result = found;
     }
@@ -470,7 +476,7 @@ function renderScanResultHtml() {
   if (loading) {
     apiHtml = `
       <div class="slice-notice" style="padding:14px;">
-        <p style="color:var(--text-secondary);">Looking up ISBN <span class="mono">${escHtml(isbn)}</span> on Open Library &amp; Google Books…</p>
+        <p style="color:var(--text-secondary);">Looking up ISBN <span class="mono">${escHtml(isbn)}</span> across Open Library, Google Books, Apple Books &amp; Crossref…</p>
       </div>
     `;
   } else if (error) {
@@ -546,8 +552,11 @@ function bindPocketAndResultActions(root) {
   const saveScannedBook = async (status) => {
     const r = modalState.scan.result;
     if (!r) return;
-    const extraMeta = r.language ? withBookLanguage({}, r.language) : '{}';
-    await createBook({ ...r, status, extra_meta: extraMeta });
+    let extraMeta = r.language ? withBookLanguage({}, r.language) : '{}';
+    if (r.editor) extraMeta = withBookEditor(extraMeta, r.editor);
+    if (r.translator) extraMeta = withBookTranslator(extraMeta, r.translator);
+    const { editor: _ed, translator: _tr, ...bookData } = r;
+    await createBook({ ...bookData, status, extra_meta: extraMeta });
     const input = document.getElementById('scan-isbn-input');
     if (input) {
       input.value = '';
@@ -795,6 +804,16 @@ function renderManualBody() {
           <div class="field-group">
             <label for="add-author">Author</label>
             <input id="add-author" name="author" type="text" value="${escHtml(p.author || '')}" placeholder="Author name">
+          </div>
+
+          <div class="field-group">
+            <label for="add-editor">Editor</label>
+            <input id="add-editor" name="editor" type="text" value="${escHtml(p.editor || '')}" placeholder="Editor (optional)">
+          </div>
+
+          <div class="field-group">
+            <label for="add-translator">Translator</label>
+            <input id="add-translator" name="translator" type="text" value="${escHtml(p.translator || '')}" placeholder="Translator (optional)">
           </div>
 
           <div class="field-group">
@@ -1557,7 +1576,7 @@ export function renderModal() {
       const row = document.createElement('div');
       row.className = 'extra-meta-row';
       row.innerHTML = `
-        <input type="text" class="add-extra-key" placeholder="Field (e.g. Translator)">
+        <input type="text" class="add-extra-key" placeholder="Field (e.g. Illustrator)">
         <input type="text" class="add-extra-val" placeholder="Value">
         <button type="button" class="icon-btn" aria-label="Remove row" style="color:var(--accent-danger);">×</button>
       `;
@@ -1578,6 +1597,10 @@ export function renderModal() {
       if (langVal) {
         extraMeta.language = langVal;
       }
+      const editorVal = String(fd.get('editor') ?? '').trim();
+      const translatorVal = String(fd.get('translator') ?? '').trim();
+      if (editorVal) extraMeta.editor = editorVal;
+      if (translatorVal) extraMeta.translator = translatorVal;
       mount.querySelectorAll('#add-extra-rows .extra-meta-row').forEach((row) => {
         const k = row.querySelector('.add-extra-key')?.value.trim();
         const v = row.querySelector('.add-extra-val')?.value ?? '';
@@ -1610,7 +1633,7 @@ export function renderModal() {
       closeModal();
 
       if (!String(fd.get('cover_url') ?? '').trim()) {
-        fetchEditionCover(created).then((url) => {
+        fetchEditionCover(created, { isbnOnly: isValidIsbn(created.isbn) }).then((url) => {
           const latest = state.books.get(created.id);
           if (url && latest && !latest.cover_url) {
             updateBook(created.id, { cover_url: url }, { recordUndo: false });

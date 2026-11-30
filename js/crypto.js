@@ -1,4 +1,5 @@
-const VAULT_STORAGE_KEY = 'dans_library_vault_v1';
+const CREDS_STORAGE_KEY = 'dans_library_turso_creds_v1';
+const LEGACY_VAULT_KEY = 'dans_library_vault_v1';
 const PBKDF2_ITERATIONS = 250000;
 
 function getSubtle() {
@@ -7,14 +8,6 @@ function getSubtle() {
     throw new Error('Web Crypto API is unavailable in this context (HTTPS required).');
   }
   return subtle;
-}
-
-function bytesToBase64(bytes) {
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 1) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary);
 }
 
 function base64ToBytes(b64) {
@@ -79,48 +72,16 @@ async function deriveAesKey(passphrase, saltBytes) {
     keyMaterial,
     { name: 'AES-GCM', length: 256 },
     false,
-    ['encrypt', 'decrypt']
+    ['decrypt']
   );
 }
 
-export async function encryptCredentials({ url, token }, passphrase) {
-  const cleanUrl = normalizeTursoUrl(url);
-  const cleanToken = String(token ?? '').trim();
-  if (!cleanToken) {
-    throw new Error('Turso Auth Token is required.');
-  }
-  if (!passphrase || String(passphrase).length < 4) {
-    throw new Error('Master Passphrase must be at least 4 characters.');
-  }
-
-  const subtle = getSubtle();
-  const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
-  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
-  const key = await deriveAesKey(passphrase, salt);
-
-  const payload = new TextEncoder().encode(
-    JSON.stringify({ url: cleanUrl, token: cleanToken })
-  );
-  const encryptedBuffer = await subtle.encrypt(
-    { name: 'AES-GCM', iv },
-    key,
-    payload
-  );
-
-  return {
-    v: 1,
-    salt: bytesToBase64(salt),
-    iv: bytesToBase64(iv),
-    ciphertext: bytesToBase64(new Uint8Array(encryptedBuffer)),
-  };
-}
-
-export async function decryptCredentials(blob, passphrase) {
+async function decryptLegacyBlob(blob, passphrase) {
   if (!blob || blob.v !== 1 || !blob.salt || !blob.iv || !blob.ciphertext) {
     throw new Error('Incorrect passphrase or corrupted vault.');
   }
   if (!passphrase) {
-    throw new Error('Enter your Master Passphrase.');
+    throw new Error('Enter your previous Master Passphrase.');
   }
 
   const subtle = getSubtle();
@@ -140,48 +101,76 @@ export async function decryptCredentials(blob, passphrase) {
     }
     return {
       url: normalizeTursoUrl(parsed.url),
-      token: String(parsed.token),
+      token: String(parsed.token).trim(),
     };
   } catch {
     throw new Error('Incorrect passphrase or corrupted vault.');
   }
 }
 
-export function hasVault() {
+export function loadCredentials() {
   try {
-    return Boolean(localStorage.getItem(VAULT_STORAGE_KEY));
-  } catch {
-    return false;
-  }
-}
-
-export function readVaultBlob() {
-  try {
-    const raw = localStorage.getItem(VAULT_STORAGE_KEY);
-    return raw ? JSON.parse(raw) : null;
+    const raw = localStorage.getItem(CREDS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed?.url || !parsed?.token) return null;
+    return {
+      url: normalizeTursoUrl(parsed.url),
+      token: String(parsed.token).trim(),
+    };
   } catch {
     return null;
   }
 }
 
-export async function saveVault({ url, token }, passphrase) {
-  const blob = await encryptCredentials({ url, token }, passphrase);
-  localStorage.setItem(VAULT_STORAGE_KEY, JSON.stringify(blob));
-  return blob;
+export function hasSavedCredentials() {
+  return Boolean(loadCredentials());
 }
 
-export async function unlockVault(passphrase) {
-  const blob = readVaultBlob();
-  if (!blob) {
-    throw new Error('No encrypted vault found on this device.');
+export function saveCredentials({ url, token }) {
+  const cleanUrl = normalizeTursoUrl(url);
+  const cleanToken = String(token ?? '').trim();
+  if (!cleanToken) {
+    throw new Error('Turso Auth Token is required.');
   }
-  return decryptCredentials(blob, passphrase);
-}
-
-export function clearVault() {
+  const payload = { v: 2, url: cleanUrl, token: cleanToken };
+  localStorage.setItem(CREDS_STORAGE_KEY, JSON.stringify(payload));
   try {
-    localStorage.removeItem(VAULT_STORAGE_KEY);
+    localStorage.removeItem(LEGACY_VAULT_KEY);
   } catch {
     // Ignore storage access errors
   }
+  return { url: cleanUrl, token: cleanToken };
+}
+
+export function clearCredentials() {
+  try {
+    localStorage.removeItem(CREDS_STORAGE_KEY);
+    localStorage.removeItem(LEGACY_VAULT_KEY);
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+export function hasLegacyVault() {
+  if (hasSavedCredentials()) return false;
+  try {
+    return Boolean(localStorage.getItem(LEGACY_VAULT_KEY));
+  } catch {
+    return false;
+  }
+}
+
+export async function decryptLegacyVault(passphrase) {
+  let blob = null;
+  try {
+    const raw = localStorage.getItem(LEGACY_VAULT_KEY);
+    blob = raw ? JSON.parse(raw) : null;
+  } catch {
+    blob = null;
+  }
+  if (!blob) {
+    throw new Error('No previous encrypted vault found on this device.');
+  }
+  return decryptLegacyBlob(blob, passphrase);
 }

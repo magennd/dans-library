@@ -3,21 +3,27 @@ import * as db from './db.js';
 import { showUndoToast } from './undo.js';
 import {
   generateUUID,
+  getBookEditor,
   getBookLanguage,
+  getBookPrimaryCreator,
   getBookRating,
   getBookSeries,
+  getBookTranslator,
   normalizeFuzzyDate,
   normalizeIsbn,
   normalizeLanguageCode,
   normalizeRating,
   nowISO,
+  parseCreatorRoles,
   parseExtraMeta,
   parseSeriesOrder,
   serializeExtraMeta,
   todayISO,
+  withBookEditor,
   withBookLanguage,
   withBookRating,
   withBookSeries,
+  withBookTranslator,
 } from './utils.js';
 
 const VIEW_STORAGE_KEY = 'dans_library_view';
@@ -124,6 +130,49 @@ export async function initState() {
   }
 
   await reloadFromDB();
+  await migrateCreatorRoles();
+}
+
+function mergeNames(...lists) {
+  const out = [];
+  const seen = new Set();
+  for (const list of lists) {
+    for (const name of String(list ?? '').split(/\s*,\s*/)) {
+      const clean = name.trim();
+      if (!clean || seen.has(clean.toLowerCase())) continue;
+      seen.add(clean.toLowerCase());
+      out.push(clean);
+    }
+  }
+  return out.join(', ');
+}
+
+// One-time-safe cleanup: moves "Name (Editor)" / "Name (Translator)" out of the
+// author field into the dedicated editor / translator fields in extra_meta.
+async function migrateCreatorRoles() {
+  let changed = 0;
+  for (const book of [...state.books.values()]) {
+    const roles = parseCreatorRoles(book.author);
+    if (!roles.extracted) continue;
+    let extra = withBookEditor(book.extra_meta, mergeNames(getBookEditor(book), roles.editor));
+    extra = withBookTranslator(
+      extra,
+      mergeNames(getBookTranslator(book), roles.translator)
+    );
+    const updated = {
+      ...book,
+      author: roles.author,
+      extra_meta: extra,
+      updated_at: nowISO(),
+    };
+    state.books.set(book.id, updated);
+    await db.putBook(updated, makeSyncOp('upsert_book', updated));
+    changed += 1;
+  }
+  if (changed > 0) {
+    notify();
+    triggerLocalMutation();
+  }
 }
 
 export function setFilter(patch) {
@@ -478,6 +527,40 @@ export async function setBookLanguage(bookId, rawLang) {
       undoLabel: norm
         ? `Set language (${norm.toUpperCase()}) on "${existing.title}"`
         : `Cleared language on "${existing.title}"`,
+    }
+  );
+}
+
+export async function setBookEditor(bookId, rawEditor) {
+  const existing = state.books.get(bookId);
+  if (!existing) return;
+  const clean = String(rawEditor ?? '').trim();
+  if (clean === getBookEditor(existing)) return;
+  await updateBook(
+    bookId,
+    { extra_meta: withBookEditor(existing.extra_meta, clean) },
+    {
+      recordUndo: true,
+      undoLabel: clean
+        ? `Set editor on "${existing.title}"`
+        : `Cleared editor on "${existing.title}"`,
+    }
+  );
+}
+
+export async function setBookTranslator(bookId, rawTranslator) {
+  const existing = state.books.get(bookId);
+  if (!existing) return;
+  const clean = String(rawTranslator ?? '').trim();
+  if (clean === getBookTranslator(existing)) return;
+  await updateBook(
+    bookId,
+    { extra_meta: withBookTranslator(existing.extra_meta, clean) },
+    {
+      recordUndo: true,
+      undoLabel: clean
+        ? `Set translator on "${existing.title}"`
+        : `Cleared translator on "${existing.title}"`,
     }
   );
 }
@@ -856,7 +939,7 @@ export function getFilteredBooks() {
       return (a.title || '').localeCompare(b.title || '');
     }
     if (state.sort === 'author') {
-      return (a.author || '').localeCompare(b.author || '') ||
+      return getBookPrimaryCreator(a).localeCompare(getBookPrimaryCreator(b)) ||
         (a.title || '').localeCompare(b.title || '');
     }
     if (state.sort === 'year') {

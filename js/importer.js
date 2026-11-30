@@ -1,15 +1,20 @@
-import { extractYear, fetchEditionCover, lookupBookByIsbn } from './metadata.js';
+import { extractYear, fetchEditionCover, isValidIsbn, lookupBookByIsbn } from './metadata.js';
 import { state, updateBook } from './state.js';
 import {
+  getBookEditor,
   getBookLanguage,
+  getBookTranslator,
   normalizeFuzzyDate,
   normalizeIsbn,
   normalizeLanguageCode,
   normalizeRating,
   nowISO,
+  parseCreatorRoles,
   parseExtraMeta,
   serializeExtraMeta,
+  withBookEditor,
   withBookLanguage,
+  withBookTranslator,
 } from './utils.js';
 
 const WORD_NUMBERS = {
@@ -151,7 +156,8 @@ export function mapLibibRow(row, options = {}) {
     .map((s) => String(s ?? '').trim())
     .filter(Boolean)
     .join(' ');
-  const author = creators || fallbackName;
+  const roles = parseCreatorRoles(creators || fallbackName);
+  const author = roles.author;
 
   const isbn =
     normalizeIsbn(row?.ean_isbn13) ||
@@ -209,6 +215,24 @@ export function mapLibibRow(row, options = {}) {
   if (language) {
     extraMeta.language = language;
   }
+
+  const joinNames = (...lists) => {
+    const out = [];
+    const seen = new Set();
+    for (const list of lists) {
+      for (const n of String(list ?? '').split(/\s*[,;]\s*/)) {
+        const c = n.trim();
+        if (!c || seen.has(c.toLowerCase())) continue;
+        seen.add(c.toLowerCase());
+        out.push(c);
+      }
+    }
+    return out.join(', ');
+  };
+  const editor = joinNames(roles.editor, row?.editor || row?.editors);
+  const translator = joinNames(roles.translator, row?.translator || row?.translators);
+  if (editor) extraMeta.editor = editor;
+  if (translator) extraMeta.translator = translator;
 
   const tagMap = new Map();
   const rawTags = String(row?.tags ?? '')
@@ -594,11 +618,26 @@ export async function startEnrichment(bookIds = null, { delayMs = 1050 } = {}) {
           if (!getBookLanguage(latest) && isbnMeta.language) {
             patch.extra_meta = withBookLanguage(latest.extra_meta, isbnMeta.language);
           }
+          if (!getBookEditor(latest) && isbnMeta.editor) {
+            patch.extra_meta = withBookEditor(
+              patch.extra_meta ?? latest.extra_meta,
+              isbnMeta.editor
+            );
+          }
+          if (!getBookTranslator(latest) && isbnMeta.translator) {
+            patch.extra_meta = withBookTranslator(
+              patch.extra_meta ?? latest.extra_meta,
+              isbnMeta.translator
+            );
+          }
         }
       }
 
       if (!latest.cover_url && !patch.cover_url) {
-        const fallbackCover = await fetchEditionCover({ ...latest, ...patch });
+        const fallbackCover = await fetchEditionCover(
+          { ...latest, ...patch },
+          { isbnOnly: isValidIsbn(latest.isbn) }
+        );
         if (fallbackCover) {
           hadApiMatch = true;
           patch.cover_url = fallbackCover;

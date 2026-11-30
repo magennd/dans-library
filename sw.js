@@ -1,4 +1,4 @@
-const SHELL_CACHE = 'dans-library-shell-v12';
+const SHELL_CACHE = 'dans-library-shell-v14';
 const MEDIA_CACHE = 'dans-library-media-v1';
 
 const SHELL_ASSETS = [
@@ -71,6 +71,7 @@ function isMediaOrFontOrigin(url) {
     url.hostname.includes('gr-assets.com') ||
     url.hostname.includes('ssl-images-amazon.com') ||
     url.hostname.includes('media-amazon.com') ||
+    url.hostname.includes('mzstatic.com') ||
     url.hostname.includes('fonts.googleapis.com') ||
     url.hostname.includes('fonts.gstatic.com') ||
     url.hostname === 'cdn.jsdelivr.net' ||

@@ -1,14 +1,14 @@
-import { hasVault } from '../crypto.js';
+import { hasLegacyVault, hasSavedCredentials } from '../crypto.js';
 import * as db from '../db.js';
+import { getGoogleBooksApiKey, setGoogleBooksApiKey } from '../metadata.js';
 import { state } from '../state.js';
 import {
-  connectAndSaveVault,
-  forgetVault,
+  connectAndSaveCredentials,
+  disconnectCloudSync,
   getSyncState,
-  lockSync,
+  migrateLegacyVault,
   syncNow,
   testTursoConnection,
-  unlockAndSync,
 } from '../sync.js';
 import { escHtml, todayISO, APP_VERSION } from '../utils.js';
 import { iconClose, iconCloud, iconLock } from './icons.js';
@@ -18,12 +18,16 @@ let settingsUi = {
   open: false,
   editingCreds: false,
   showToken: false,
+  showGbKey: false,
   busy: false,
   confirmForget: false,
   message: '',
   isError: false,
   draftUrl: '',
   draftToken: '',
+  draftGbKey: '',
+  gbMessage: '',
+  gbIsError: false,
 };
 
 export function isSettingsModalOpen() {
@@ -38,6 +42,9 @@ export function closeSettingsModal() {
   settingsUi.isError = false;
   settingsUi.draftUrl = '';
   settingsUi.draftToken = '';
+  settingsUi.draftGbKey = '';
+  settingsUi.gbMessage = '';
+  settingsUi.gbIsError = false;
   const mount = document.getElementById('settings-mount');
   if (mount) mount.innerHTML = '';
 }
@@ -47,16 +54,20 @@ export function openSettingsModal() {
     open: true,
     editingCreds: false,
     showToken: false,
+    showGbKey: false,
     busy: false,
     confirmForget: false,
     message: '',
     isError: false,
     draftUrl: '',
     draftToken: '',
+    draftGbKey: getGoogleBooksApiKey(),
+    gbMessage: '',
+    gbIsError: false,
   };
   renderSettingsModal();
   const focusEl =
-    document.getElementById('settings-unlock-pass') ||
+    document.getElementById('settings-migrate-pass') ||
     document.getElementById('settings-turso-url');
   focusEl?.focus();
 }
@@ -111,20 +122,77 @@ function renderFeedbackBanner() {
 }
 
 function renderCloudSection(sync) {
-  const vaultExists = hasVault();
+  const hasSaved = hasSavedCredentials();
+  const legacyExists = hasLegacyVault();
 
-  if (!vaultExists || settingsUi.editingCreds) {
+  if (sync.status === 'migrate' && legacyExists && !settingsUi.editingCreds) {
+    return `
+      <form id="settings-migrate-form" class="settings-card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <h3 class="font-display" style="font-size:1.05rem;display:inline-flex;align-items:center;gap:8px;">
+            ${iconLock(15)}
+            <span>One-Time Sync Upgrade</span>
+          </h3>
+          <span class="mono" style="font-size:12px;color:var(--text-muted);">
+            ${sync.pendingCount} pending
+          </span>
+        </div>
+
+        <p style="font-size:13px;color:var(--text-secondary);">
+          Passphrases are no longer required. Enter your previous Master Passphrase once to switch this device to automatic sync, or enter your Turso URL &amp; Token directly.
+        </p>
+
+        <div class="field-group">
+          <label for="settings-migrate-pass">Previous Master Passphrase</label>
+          <input
+            id="settings-migrate-pass"
+            type="password"
+            required
+            placeholder="Enter previous passphrase"
+            autocomplete="current-password"
+          >
+        </div>
+
+        <div class="settings-meta-line">
+          <span>Last synced:</span>
+          <span class="mono">${escHtml(formatSyncTime(sync.lastSyncedAt))}</span>
+        </div>
+
+        ${renderFeedbackBanner()}
+
+        <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center;">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-secondary btn-sm" id="settings-edit-creds-btn">
+              Enter URL &amp; Token Instead
+            </button>
+            <button
+              type="button"
+              class="btn btn-danger btn-sm"
+              id="settings-forget-btn"
+            >
+              ${settingsUi.confirmForget ? 'Click again to confirm Disconnect' : 'Disconnect'}
+            </button>
+          </div>
+          <button type="submit" class="btn btn-primary btn-sm" ${settingsUi.busy ? 'disabled' : ''}>
+            ${settingsUi.busy ? 'Upgrading…' : 'Upgrade & Sync'}
+          </button>
+        </div>
+      </form>
+    `;
+  }
+
+  if (!hasSaved || settingsUi.editingCreds) {
     return `
       <form id="settings-connect-form" class="settings-card">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
           <h3 class="font-display" style="font-size:1.05rem;">
             ${settingsUi.editingCreds ? 'Update Turso Credentials' : 'Connect to Turso Cloud'}
           </h3>
-          <span class="micro-label">Web Crypto Vault</span>
+          <span class="micro-label">Turso HTTP Sync</span>
         </div>
 
         <p style="font-size:13px;color:var(--text-secondary);">
-          Enter your Turso Database URL and Auth Token, then pick a Master Passphrase for this device. Your credentials are encrypted locally with <span class="mono">PBKDF2 + AES-GCM</span> and never stored in code.
+          Enter your Turso Database URL and Auth Token once per device so sync stays connected automatically. Credentials are stored only in this browser (never in code)—avoid saving them on shared or public computers.
         </p>
 
         <div class="field-group">
@@ -157,31 +225,6 @@ function renderCloudSection(sync) {
           >
         </div>
 
-        <div class="field-grid">
-          <div class="field-group">
-            <label for="settings-passphrase">Master Passphrase</label>
-            <input
-              id="settings-passphrase"
-              type="password"
-              required
-              minlength="4"
-              placeholder="At least 4 characters"
-              autocomplete="new-password"
-            >
-          </div>
-          <div class="field-group">
-            <label for="settings-passphrase-confirm">Confirm Passphrase</label>
-            <input
-              id="settings-passphrase-confirm"
-              type="password"
-              required
-              minlength="4"
-              placeholder="Repeat passphrase"
-              autocomplete="new-password"
-            >
-          </div>
-        </div>
-
         ${renderFeedbackBanner()}
 
         <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center;">
@@ -198,57 +241,6 @@ function renderCloudSection(sync) {
               ${settingsUi.busy ? 'Connecting…' : 'Save & Connect'}
             </button>
           </div>
-        </div>
-      </form>
-    `;
-  }
-
-  if (sync.status === 'locked') {
-    return `
-      <form id="settings-unlock-form" class="settings-card">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-          <h3 class="font-display" style="font-size:1.05rem;display:inline-flex;align-items:center;gap:8px;">
-            ${iconLock(15)}
-            <span>Vault Locked</span>
-          </h3>
-          <span class="mono" style="font-size:12px;color:var(--text-muted);">
-            ${sync.pendingCount} pending
-          </span>
-        </div>
-
-        <p style="font-size:13px;color:var(--text-secondary);">
-          Enter your local Master Passphrase to unlock your Turso credentials for this browser session and sync changes.
-        </p>
-
-        <div class="field-group">
-          <label for="settings-unlock-pass">Master Passphrase</label>
-          <input
-            id="settings-unlock-pass"
-            type="password"
-            required
-            placeholder="Enter passphrase"
-            autocomplete="current-password"
-          >
-        </div>
-
-        <div class="settings-meta-line">
-          <span>Last synced:</span>
-          <span class="mono">${escHtml(formatSyncTime(sync.lastSyncedAt))}</span>
-        </div>
-
-        ${renderFeedbackBanner()}
-
-        <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center;">
-          <button
-            type="button"
-            class="btn btn-danger btn-sm"
-            id="settings-forget-btn"
-          >
-            ${settingsUi.confirmForget ? 'Click again to confirm Forget' : 'Forget Vault'}
-          </button>
-          <button type="submit" class="btn btn-primary btn-sm" ${settingsUi.busy ? 'disabled' : ''}>
-            ${settingsUi.busy ? 'Unlocking…' : 'Unlock & Sync'}
-          </button>
         </div>
       </form>
     `;
@@ -281,24 +273,65 @@ function renderCloudSection(sync) {
       ${renderFeedbackBanner()}
 
       <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center;">
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button type="button" class="btn btn-primary btn-sm" id="settings-sync-now-btn" ${sync.status === 'syncing' ? 'disabled' : ''}>
-            ${sync.status === 'syncing' ? 'Syncing…' : 'Sync Now'}
-          </button>
-          <button type="button" class="btn btn-secondary btn-sm" id="settings-lock-btn">
-            Lock Vault
-          </button>
-        </div>
+        <button type="button" class="btn btn-primary btn-sm" id="settings-sync-now-btn" ${sync.status === 'syncing' ? 'disabled' : ''}>
+          ${sync.status === 'syncing' ? 'Syncing…' : 'Sync Now'}
+        </button>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button type="button" class="btn btn-ghost btn-sm" id="settings-edit-creds-btn">
             Update Credentials
           </button>
           <button type="button" class="btn btn-danger btn-sm" id="settings-forget-btn">
-            ${settingsUi.confirmForget ? 'Confirm Forget' : 'Forget Vault'}
+            ${settingsUi.confirmForget ? 'Confirm Disconnect' : 'Disconnect'}
           </button>
         </div>
       </div>
     </div>
+  `;
+}
+
+function renderMetadataSection() {
+  const hasSavedKey = Boolean(getGoogleBooksApiKey());
+  return `
+    <form id="settings-gb-form" class="settings-card">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <h3 class="font-display" style="font-size:1.05rem;">Metadata Lookup (Optional)</h3>
+        <span class="mono" style="font-size:12px;color:var(--text-muted);">
+          ${hasSavedKey ? 'Key saved' : 'Anonymous'}
+        </span>
+      </div>
+      <p style="font-size:13px;color:var(--text-secondary);">
+        Barcode scans query Open Library, Google Books, Apple Books, and Crossref automatically. If Google Books ever hits anonymous rate limits (<span class="mono">429</span>), paste a free Google Books API key here.
+      </p>
+      <div class="field-group">
+        <div class="field-label-row">
+          <label for="settings-gb-key">Google Books API Key</label>
+          <button type="button" class="today-shortcut-btn" id="settings-toggle-gb-btn">
+            ${settingsUi.showGbKey ? 'Hide' : 'Show'}
+          </button>
+        </div>
+        <input
+          id="settings-gb-key"
+          type="${settingsUi.showGbKey ? 'text' : 'password'}"
+          class="mono"
+          value="${escHtml(settingsUi.draftGbKey)}"
+          placeholder="Optional AIza… key"
+          autocomplete="off"
+        >
+      </div>
+      ${
+        settingsUi.gbMessage
+          ? `<div class="settings-feedback ${settingsUi.gbIsError ? 'settings-feedback--error' : 'settings-feedback--ok'}" role="status">${escHtml(settingsUi.gbMessage)}</div>`
+          : ''
+      }
+      <div style="display:flex;gap:8px;justify-content:flex-end;">
+        ${
+          hasSavedKey
+            ? `<button type="button" class="btn btn-ghost btn-sm" id="settings-gb-clear-btn">Clear Key</button>`
+            : ''
+        }
+        <button type="submit" class="btn btn-secondary btn-sm">Save Key</button>
+      </div>
+    </form>
   `;
 }
 
@@ -324,6 +357,8 @@ export function renderSettingsModal() {
 
         <div class="modal-body">
           ${renderCloudSection(sync)}
+
+          ${renderMetadataSection()}
 
           <div class="settings-card">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
@@ -412,22 +447,13 @@ export function renderSettingsModal() {
     e.preventDefault();
     const url = urlInput?.value || '';
     const token = tokenInput?.value || '';
-    const pass = mount.querySelector('#settings-passphrase')?.value || '';
-    const confirmPass = mount.querySelector('#settings-passphrase-confirm')?.value || '';
-
-    if (pass !== confirmPass) {
-      settingsUi.message = 'Master Passphrase entries do not match.';
-      settingsUi.isError = true;
-      renderSettingsModal();
-      return;
-    }
 
     settingsUi.busy = true;
     settingsUi.message = '';
     settingsUi.isError = false;
     renderSettingsModal();
     try {
-      await connectAndSaveVault({ url, token }, pass);
+      await connectAndSaveCredentials({ url, token });
       settingsUi.editingCreds = false;
       settingsUi.draftUrl = '';
       settingsUi.draftToken = '';
@@ -442,19 +468,19 @@ export function renderSettingsModal() {
     }
   });
 
-  mount.querySelector('#settings-unlock-form')?.addEventListener('submit', async (e) => {
+  mount.querySelector('#settings-migrate-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const pass = mount.querySelector('#settings-unlock-pass')?.value || '';
+    const pass = mount.querySelector('#settings-migrate-pass')?.value || '';
     settingsUi.busy = true;
     settingsUi.message = '';
     settingsUi.isError = false;
     renderSettingsModal();
     try {
-      await unlockAndSync(pass);
-      settingsUi.message = 'Vault unlocked and library synced.';
+      await migrateLegacyVault(pass);
+      settingsUi.message = 'Upgraded to automatic sync and synced library.';
       settingsUi.isError = false;
     } catch (err) {
-      settingsUi.message = err?.message || 'Unlock failed.';
+      settingsUi.message = err?.message || 'Upgrade failed.';
       settingsUi.isError = true;
     } finally {
       settingsUi.busy = false;
@@ -476,13 +502,6 @@ export function renderSettingsModal() {
     renderSettingsModal();
   });
 
-  mount.querySelector('#settings-lock-btn')?.addEventListener('click', () => {
-    lockSync();
-    settingsUi.message = 'Vault locked for this session.';
-    settingsUi.isError = false;
-    renderSettingsModal();
-  });
-
   mount.querySelector('#settings-edit-creds-btn')?.addEventListener('click', () => {
     settingsUi.editingCreds = true;
     settingsUi.message = '';
@@ -496,10 +515,40 @@ export function renderSettingsModal() {
       renderSettingsModal();
       return;
     }
-    await forgetVault();
+    await disconnectCloudSync();
     settingsUi.confirmForget = false;
-    settingsUi.message = 'Encrypted vault removed from this device.';
+    settingsUi.editingCreds = false;
+    settingsUi.message = 'Disconnected and removed Turso credentials from this device.';
     settingsUi.isError = false;
+    renderSettingsModal();
+  });
+
+  const gbKeyInput = mount.querySelector('#settings-gb-key');
+  gbKeyInput?.addEventListener('input', (e) => {
+    settingsUi.draftGbKey = e.target.value;
+  });
+
+  mount.querySelector('#settings-toggle-gb-btn')?.addEventListener('click', () => {
+    settingsUi.showGbKey = !settingsUi.showGbKey;
+    renderSettingsModal();
+  });
+
+  mount.querySelector('#settings-gb-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const saved = setGoogleBooksApiKey(gbKeyInput?.value || '');
+    settingsUi.draftGbKey = saved;
+    settingsUi.gbMessage = saved
+      ? 'Google Books API key saved on this device.'
+      : 'Google Books API key cleared.';
+    settingsUi.gbIsError = false;
+    renderSettingsModal();
+  });
+
+  mount.querySelector('#settings-gb-clear-btn')?.addEventListener('click', () => {
+    setGoogleBooksApiKey('');
+    settingsUi.draftGbKey = '';
+    settingsUi.gbMessage = 'Google Books API key cleared.';
+    settingsUi.gbIsError = false;
     renderSettingsModal();
   });
 }

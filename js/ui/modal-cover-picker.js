@@ -2,17 +2,28 @@ import {
   cleanPrimaryAuthor,
   cleanSearchTitle,
   fetchCoverCandidates,
+  isValidIsbn,
+  rankCoverCandidates,
   upgradeCoverUrl,
 } from '../metadata.js';
 import { state, updateBook } from '../state.js';
-import { escHtml, getBookLanguage, getLanguageLabel } from '../utils.js';
+import {
+  escHtml,
+  getBookEditor,
+  getEffectiveBookLanguage,
+  getLanguageLabel,
+  normalizeIsbn,
+} from '../utils.js';
 import { iconClose } from './icons.js';
 
 let pickerState = {
   open: false,
   bookId: null,
+  phase: 'isbn', // 'isbn' | 'broad' | 'custom'
+  hasIsbn: false,
   query: '',
   loading: false,
+  isbnCandidates: [],
   candidates: [],
 };
 
@@ -30,41 +41,92 @@ export function closeCoverPicker() {
   if (mount) mount.innerHTML = '';
 }
 
-async function runCoverCandidateSearch(book, customQuery = '') {
+function buildTitleAuthorQuery(book) {
+  return [
+    cleanSearchTitle(book.title).short || book.title,
+    cleanPrimaryAuthor(book.author || getBookEditor(book)),
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .trim();
+}
+
+async function runSearch(book, options, onResults) {
   const token = ++searchToken;
   pickerState.loading = true;
   renderCoverPicker();
 
-  const candidates = await fetchCoverCandidates(book, customQuery);
+  const candidates = await fetchCoverCandidates(book, options);
   if (token !== searchToken || !pickerState.open || pickerState.bookId !== book.id) {
     return;
   }
 
   pickerState.loading = false;
-  pickerState.candidates = candidates;
+  onResults(candidates);
   renderCoverPicker();
 }
 
-export async function openCoverPicker(bookId) {
+function runIsbnCoverSearch(book) {
+  pickerState.phase = 'isbn';
+  pickerState.query = normalizeIsbn(book.isbn);
+  return runSearch(book, { mode: 'isbn' }, (results) => {
+    pickerState.isbnCandidates = results;
+    pickerState.candidates = results;
+  });
+}
+
+function runBroadCoverSearch(book) {
+  pickerState.phase = 'broad';
+  pickerState.query = buildTitleAuthorQuery(book);
+  return runSearch(book, { mode: 'title_author' }, (results) => {
+    pickerState.candidates = rankCoverCandidates(
+      [...pickerState.isbnCandidates, ...results],
+      book
+    ).slice(0, 24);
+  });
+}
+
+function runCustomCoverSearch(book, q) {
+  if (isValidIsbn(q)) {
+    pickerState.phase = 'isbn';
+    pickerState.query = normalizeIsbn(q);
+  } else {
+    pickerState.phase = 'custom';
+    pickerState.query = q;
+  }
+  return runSearch(book, { mode: 'custom', customQuery: q }, (results) => {
+    pickerState.candidates = results;
+  });
+}
+
+export async function openCoverPicker(bookId, options = {}) {
   if (!bookId || !state.books.has(bookId)) return;
   const book = state.books.get(bookId);
-  const defaultQuery = [
-    cleanSearchTitle(book.title).short || book.title,
-    cleanPrimaryAuthor(book.author),
-  ]
-    .filter(Boolean)
-    .join(' ')
-    .trim();
+  const hasIsbn = isValidIsbn(book.isbn);
 
   pickerState = {
     open: true,
     bookId,
-    query: defaultQuery,
+    phase: hasIsbn ? 'isbn' : 'broad',
+    hasIsbn,
+    query: hasIsbn ? normalizeIsbn(book.isbn) : buildTitleAuthorQuery(book),
     loading: true,
+    isbnCandidates: [],
     candidates: [],
   };
 
-  await runCoverCandidateSearch(book, '');
+  if (hasIsbn) {
+    if (Array.isArray(options.preloadedIsbnCandidates)) {
+      pickerState.loading = false;
+      pickerState.isbnCandidates = options.preloadedIsbnCandidates;
+      pickerState.candidates = options.preloadedIsbnCandidates;
+      renderCoverPicker();
+      return;
+    }
+    await runIsbnCoverSearch(book);
+  } else {
+    await runBroadCoverSearch(book);
+  }
 }
 
 export function renderCoverPicker() {
@@ -89,18 +151,35 @@ export function renderCoverPicker() {
     imageSearchQuery
   )}`;
 
-  const bookLang = getBookLanguage(book);
+  const effectiveLang = getEffectiveBookLanguage(book);
+  const langLabel = effectiveLang.code
+    ? `${getLanguageLabel(effectiveLang.code)}${effectiveLang.source === 'isbn' ? ' (ISBN)' : ''}`
+    : '';
   const priorityParts = [
     book.publisher || '',
     book.edition_year ? String(book.edition_year) : '',
-    bookLang ? getLanguageLabel(bookLang) : '',
+    langLabel,
   ].filter(Boolean);
 
   let bodyHtml = '';
   if (pickerState.loading) {
+    const loadingLabel =
+      pickerState.phase === 'isbn'
+        ? `Searching by ISBN ${escHtml(pickerState.query)}…`
+        : pickerState.phase === 'broad'
+          ? 'Searching by title &amp; author…'
+          : 'Searching Open Library, Google Books &amp; Goodreads…';
     bodyHtml = `
       <div class="slice-notice" style="text-align:center;">
-        <p style="color:var(--text-secondary);">Searching Open Library, Google Books &amp; Goodreads…</p>
+        <p style="color:var(--text-secondary);">${loadingLabel}</p>
+      </div>
+    `;
+  } else if (pickerState.candidates.length === 0 && pickerState.phase === 'isbn') {
+    bodyHtml = `
+      <div class="slice-notice">
+        <p style="color:var(--text-secondary);">
+          No covers matched ISBN <span class="mono">${escHtml(pickerState.query)}</span>. Confirm below to widen the search to title &amp; author, or paste an image URL.
+        </p>
       </div>
     `;
   } else if (pickerState.candidates.length === 0) {
@@ -177,13 +256,42 @@ export function renderCoverPicker() {
             </button>
           </form>
 
-          ${
-            priorityParts.length > 0
-              ? `<div class="cover-criteria-line">Prioritizing: <span class="mono">${escHtml(priorityParts.join(' · '))}</span></div>`
-              : ''
-          }
+          ${(() => {
+            const prioritizing =
+              priorityParts.length > 0
+                ? ` · Prioritizing: <span class="mono">${escHtml(priorityParts.join(' · '))}</span>`
+                : '';
+            if (pickerState.phase === 'isbn') {
+              return `<div class="cover-criteria-line">Searching by ISBN: <span class="mono">${escHtml(pickerState.query)}</span></div>`;
+            }
+            if (pickerState.phase === 'broad') {
+              return `<div class="cover-criteria-line">${
+                pickerState.hasIsbn
+                  ? 'Widened to title &amp; author'
+                  : 'No ISBN on book — searching by title &amp; author'
+              }${prioritizing}</div>`;
+            }
+            return `<div class="cover-criteria-line">Custom search${prioritizing}</div>`;
+          })()}
 
           <div id="cover-picker-results">${bodyHtml}</div>
+
+          ${
+            !pickerState.loading && pickerState.phase === 'isbn'
+              ? `
+                <div class="cover-widen-bar" id="cover-widen-bar">
+                  <span id="cover-widen-label">${
+                    pickerState.candidates.length > 0
+                      ? 'Not seeing the cover you want for this ISBN?'
+                      : 'Nothing found for this ISBN.'
+                  }</span>
+                  <button type="button" class="btn btn-primary btn-sm" id="cover-widen-search-btn">
+                    ${pickerState.candidates.length > 0 ? 'Widen to Title &amp; Author' : 'Search by Title &amp; Author'}
+                  </button>
+                </div>
+              `
+              : ''
+          }
 
           <form id="cover-custom-url-form" style="display:flex;gap:8px;align-items:center;">
             <input
@@ -228,8 +336,16 @@ export function renderCoverPicker() {
   mount.querySelector('#cover-search-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const q = mount.querySelector('#cover-search-input')?.value.trim() || '';
-    pickerState.query = q;
-    runCoverCandidateSearch(book, q);
+    if (!q) {
+      if (pickerState.hasIsbn) runIsbnCoverSearch(book);
+      else runBroadCoverSearch(book);
+      return;
+    }
+    runCustomCoverSearch(book, q);
+  });
+
+  mount.querySelector('#cover-widen-search-btn')?.addEventListener('click', () => {
+    runBroadCoverSearch(book);
   });
 
   mount.querySelectorAll('.cover-option-card img').forEach((img) => {
@@ -239,13 +355,28 @@ export function renderCoverPicker() {
       if (grid && grid.children.length === 0) {
         const resultsEl = mount.querySelector('#cover-picker-results');
         if (resultsEl) {
-          resultsEl.innerHTML = `
-            <div class="slice-notice">
-              <p style="color:var(--text-secondary);">
-                Returned cover URLs could not be loaded. Try another search term or Search Google Images ↗ below.
-              </p>
-            </div>
-          `;
+          resultsEl.innerHTML =
+            pickerState.phase === 'isbn'
+              ? `
+                <div class="slice-notice">
+                  <p style="color:var(--text-secondary);">
+                    No covers matched ISBN <span class="mono">${escHtml(pickerState.query)}</span>. Confirm below to widen the search to title &amp; author, or paste an image URL.
+                  </p>
+                </div>
+              `
+              : `
+                <div class="slice-notice">
+                  <p style="color:var(--text-secondary);">
+                    Returned cover URLs could not be loaded. Try another search term or Search Google Images ↗ below.
+                  </p>
+                </div>
+              `;
+        }
+        if (pickerState.phase === 'isbn') {
+          const widenLabel = mount.querySelector('#cover-widen-label');
+          const widenBtn = mount.querySelector('#cover-widen-search-btn');
+          if (widenLabel) widenLabel.textContent = 'Nothing found for this ISBN.';
+          if (widenBtn) widenBtn.textContent = 'Search by Title & Author';
         }
       }
     });

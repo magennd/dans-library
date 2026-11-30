@@ -157,7 +157,7 @@ function renderTopBarIconsAndControls() {
   if (settingsBtn) {
     settingsBtn.innerHTML = iconSettings(16);
     const sync = getSyncState();
-    settingsBtn.classList.toggle('has-sync-alert', sync.status === 'locked' || sync.status === 'error');
+    settingsBtn.classList.toggle('has-sync-alert', sync.status === 'migrate' || sync.status === 'error');
   }
 
   const clearBtn = document.getElementById('search-clear-btn');

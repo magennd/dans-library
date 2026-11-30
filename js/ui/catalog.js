@@ -12,7 +12,7 @@ import {
   setSelectedBook,
   state,
 } from '../state.js';
-import { escHtml, getBookRating, getBookSeries } from '../utils.js';
+import { escHtml, getBookPrimaryCreator, getBookRating, getBookSeries } from '../utils.js';
 import {
   attachCoverErrorHandlers,
   bindCoverActionHandlers,
@@ -306,8 +306,8 @@ function renderGrid(books) {
                   title="${escHtml(book.title)}"
                 >${escHtml(book.title)}</button>
 
-                <div class="book-card-author" title="${escHtml(book.author)}">
-                  ${escHtml(book.author || 'Unknown author')}
+                <div class="book-card-author" title="${escHtml(getBookPrimaryCreator(book))}">
+                  ${escHtml(getBookPrimaryCreator(book) || 'Unknown author')}
                 </div>
 
                 ${(() => {
@@ -399,7 +399,7 @@ function renderTable(books) {
                           style="display:block;-webkit-line-clamp:1;"
                         >${escHtml(book.title)}</button>
                         <div style="font-size:13px;color:var(--text-secondary);display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                          <span>${escHtml(book.author || 'Unknown author')}</span>
+                          <span>${escHtml(getBookPrimaryCreator(book) || 'Unknown author')}</span>
                           ${renderRatingBadge(getBookRating(book))}
                           ${(() => {
                             const series = getBookSeries(book);

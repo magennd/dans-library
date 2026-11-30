@@ -14,12 +14,12 @@ Dan's Library runs completely in the browser with **zero build tools**, **zero f
    Every book, tag, book-tag link, custom autolist rule, and pending sync mutation lives locally in the browser's `IndexedDB`. Searching, filtering, status updates, and ratings happen instantaneously in `0 ms` with no network round-trip.
 2. **Optional Cloud Sync (`Turso` SQLite over HTTP):**
    To keep desktop and phone in sync, each device connects directly to a personal [Turso](https://turso.tech/) libSQL/SQLite database using Turso's official `/v2/pipeline` HTTP API over native `fetch`. Edits update local state optimistically, record a sync outbox entry, flush when unlocked/online, and pull remote changes back cleanly.
-3. **Browser-Encrypted Credential Vault (`Web Crypto`):**
-   Because the app is served from a public static site, database URLs and auth tokens are never committed to source control. Instead, you enter them once per device in **Settings** alongside a local **Master Passphrase**. The app derives a 256-bit AES key (`PBKDF2`, 250,000 SHA-256 iterations) and encrypts the credentials (`AES-GCM`) in `localStorage`.
-4. **Barcode Scanning & Two-Tier Book Lookup:**
+3. **Local Browser Credential Storage (`js/crypto.js`):**
+   Because the app is served from a public static site, database URLs and auth tokens are never committed to source control. Instead, you enter your Turso URL and Auth Token once per device in **Settings**, stored locally in `localStorage` so sync stays connected automatically across reloads and iPhone PWA restarts (with one-time migration if an older passphrase-encrypted vault exists).
+4. **Barcode Scanning & Multi-Source Book Lookup:**
    - Camera and still-photo scanning capture 1080p frames onto an offscreen canvas and decode EAN-13/EAN-8/UPC barcodes using `zxing-cpp` WebAssembly (`barcode-detector`) — or native `BarcodeDetector` where available — with audio/visual confirmation.
    - USB hardware barcode scanners work automatically via `Enter` in the ISBN field.
-   - Lookups query **Open Library** first and fall back to **Google Books** for titles, authors, publishers, edition years, and edition-matched cover art.
+   - ISBN lookups check **Open Library** (`/api/books` & `/isbn/{isbn}.json` across ISBN-10/13 variants), **Google Books** (with an optional personal API key in Settings), **Apple Books**, and **Crossref** for titles, authors, editors, translators, publishers, edition years, and edition-matched cover art. Cover searches run **ISBN-first** and filter/rank by book language before allowing an explicit click to widen to `title + author`.
 5. **Service Worker Offline Caching (`sw.js`):**
    App shell assets are cached locally so the catalog still opens, searches, and updates in bookshops without mobile reception. Cached book covers and the WASM barcode decoder load offline after first use.
 
@@ -59,7 +59,7 @@ Open `http://127.0.0.1:8765` in your browser.
 
 ### Optional Cloud Sync (Turso)
 1. Create a free database at [Turso](https://turso.tech/) and generate a database URL (`libsql://...`) and auth token.
-2. Open the app, click **Settings** (bottom of the sidebar/menu drawer), paste your URL and token, choose a local **Master Passphrase**, and click **Save & Connect**. The app creates the SQLite schema automatically on first sync.
+2. Open the app, click **Settings** (bottom of the sidebar/menu drawer), paste your Turso URL and Auth Token, and click **Save & Connect**. The app creates the SQLite schema automatically on first sync and stays connected automatically on that device.
 3. Repeat on any additional device to sync the same library.
 
 ### Install on iPhone (PWA)
@@ -85,9 +85,9 @@ Open your hosted URL in Safari → **Share** → **Add to Home Screen**. Check *
     ├── db.js                   # IndexedDB storage & sync outbox queue
     ├── state.js                # Reactive store, filtering, sorting, actions
     ├── sync.js                 # Turso HTTP /v2/pipeline sync & schema migration
-    ├── crypto.js               # PBKDF2 + AES-GCM credential vault
+    ├── crypto.js               # Local Turso credential storage & legacy vault migration
     ├── importer.js             # Libib CSV/JSON parser & paced cover enrichment
-    ├── metadata.js             # Open Library & Google Books lookups + covers
+    ├── metadata.js             # Open Library, Google Books, Apple Books & Crossref lookups + covers
     ├── scanner.js              # getUserMedia + ZXing WASM barcode & photo scan
     ├── autolists.js            # Rule-based smart list evaluator
     ├── undo.js                 # 4-second undo stack & toast

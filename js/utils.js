@@ -1,4 +1,4 @@
-export const APP_VERSION = '0.5.3';
+export const APP_VERSION = '0.5.5';
 
 export const MONTH_NAMES = [
   'Jan',
@@ -422,6 +422,241 @@ export function withBookLanguage(extraMetaStr, rawLang) {
   return serializeExtraMeta(next);
 }
 
+const ISBN_PREFIX_LANG_MAP = [
+  ['9780', 'en'],
+  ['9781', 'en'],
+  ['9782', 'fr'],
+  ['9783', 'de'],
+  ['9784', 'ja'],
+  ['9785', 'ru'],
+  ['9787', 'zh'],
+  ['97882', 'no'],
+  ['97883', 'pl'],
+  ['97884', 'es'],
+  ['97885', 'pt'],
+  ['97887', 'da'],
+  ['97888', 'it'],
+  ['97890', 'nl'],
+  ['97891', 'sv'],
+  ['97894', 'nl'],
+  ['978960', 'el'],
+  ['978972', 'pt'],
+  ['978989', 'pt'],
+  ['978618', 'el'],
+];
+
+/** Infer ISO-639-1 language code from unambiguous ISBN-10 / ISBN-13 group prefixes. */
+export function inferLanguageFromIsbn(rawIsbn) {
+  let clean = normalizeIsbn(rawIsbn);
+  if (!clean) return '';
+  if (/^\d{9}[\dX]$/.test(clean)) {
+    clean = `978${clean}`;
+  } else if (!(/^978\d{10}$/.test(clean))) {
+    return '';
+  }
+  for (const [prefix, lang] of ISBN_PREFIX_LANG_MAP) {
+    if (clean.startsWith(prefix)) return lang;
+  }
+  return '';
+}
+
+/** Resolve a book's effective language from explicit metadata, ISBN prefix, or English default. */
+export function getEffectiveBookLanguage(book) {
+  const explicit = getBookLanguage(book);
+  if (explicit) return { code: explicit, source: 'explicit' };
+  const inferred = inferLanguageFromIsbn(book?.isbn);
+  if (inferred) return { code: inferred, source: 'isbn' };
+  return { code: 'en', source: 'default' };
+}
+
+const EDITOR_ROLE_RE =
+  /(?:^|[\s,;/])(?:ed\.?|eds\.?|editor|editors|edited\s+by|hrsg\.?|herausgeber(?:in)?|r[ée]dacteur)(?=$|[\s,;/])/i;
+const TRANSLATOR_ROLE_RE =
+  /(?:^|[\s,;/])(?:trans\.?|transl\.?|translator|translators|translated\s+by|trad\.?|traducteur|traductrice|traducci[oó]n|[üu]bers\.?|[üu]bersetzer(?:in)?)(?=$|[\s,;/])/i;
+
+function splitOutsideParens(input) {
+  const parts = [];
+  let current = '';
+  let depth = 0;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i];
+    if (ch === '(' || ch === '[') {
+      depth += 1;
+      current += ch;
+    } else if ((ch === ')' || ch === ']') && depth > 0) {
+      depth -= 1;
+      current += ch;
+    } else if ((ch === ',' || ch === ';') && depth === 0) {
+      if (current.trim()) parts.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  if (current.trim()) parts.push(current.trim());
+  return parts;
+}
+
+function pushUniqueName(list, seenLower, name) {
+  const clean = String(name ?? '')
+    .replace(/"/g, '')
+    .replace(/^'+|'+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean) return;
+  const key = clean.toLowerCase();
+  if (seenLower.has(key)) return;
+  seenLower.add(key);
+  list.push(clean);
+}
+
+export function parseCreatorRoles(rawCreators) {
+  const raw = String(rawCreators ?? '').trim();
+  if (!raw) {
+    return { author: '', editor: '', translator: '', extracted: false };
+  }
+
+  const segments = splitOutsideParens(raw);
+  const authors = [];
+  const editors = [];
+  const translators = [];
+  const seenEditors = new Set();
+  const seenTranslators = new Set();
+  let extracted = false;
+
+  for (const seg of segments) {
+    const match = seg.match(/^(.*?)\s*\(([^)]+)\)\s*["']?$/);
+    if (match) {
+      const namePart = match[1];
+      const rolePart = match[2];
+      const isEditor = EDITOR_ROLE_RE.test(rolePart);
+      const isTranslator = TRANSLATOR_ROLE_RE.test(rolePart);
+      if (isEditor || isTranslator) {
+        extracted = true;
+        if (isEditor) pushUniqueName(editors, seenEditors, namePart);
+        if (isTranslator) pushUniqueName(translators, seenTranslators, namePart);
+        continue;
+      }
+    }
+    authors.push(seg);
+  }
+
+  return {
+    author: authors.join(', '),
+    editor: editors.join(', '),
+    translator: translators.join(', '),
+    extracted,
+  };
+}
+
+function cleanByStatementNames(rawClause) {
+  const stripped = String(rawClause ?? '')
+    .replace(
+      /\s*,?\s*\bwith\s+(?:an?\s+)?(?:introduction|preface|foreword|afterword|notes|commentary|illustrations)\b.*$/i,
+      ''
+    )
+    .replace(/^[\s:;.,]+|[\s:;.,]+$/g, '')
+    .trim();
+  if (!stripped) return '';
+  const list = [];
+  const seen = new Set();
+  for (const piece of stripped.split(/\s*,\s*|\s+and\s+/i)) {
+    pushUniqueName(list, seen, piece);
+  }
+  return list.join(', ');
+}
+
+export function extractRolesFromByStatement(byStatement) {
+  const raw = String(byStatement ?? '').trim();
+  if (!raw) return { editor: '', translator: '' };
+
+  const clauses = raw.split(/;|(?<![A-Z])(?<!\bed)(?<!\btrans)(?<!\btrad)\.(?=\s+[A-Za-z]|$)/i);
+  const editors = [];
+  const translators = [];
+  const seenEditors = new Set();
+  const seenTranslators = new Set();
+
+  for (const clause of clauses) {
+    const c = clause.trim();
+    if (!c) continue;
+    const transMatch = c.match(/\btranslated(?:\s+from\s+the\s+[a-z\s]+?)?\s+by\s+(.+)/i);
+    if (transMatch) {
+      const cleaned = cleanByStatementNames(transMatch[1]);
+      if (cleaned) {
+        for (const n of cleaned.split(/,\s*/)) pushUniqueName(translators, seenTranslators, n);
+      }
+    }
+    const edMatch = c.match(/\bedited(?:\s+(?:and\s+introduced|with\s+[^,;.]+?))?\s+by\s+(.+)/i);
+    if (edMatch) {
+      const cleaned = cleanByStatementNames(edMatch[1]);
+      if (cleaned) {
+        for (const n of cleaned.split(/,\s*/)) pushUniqueName(editors, seenEditors, n);
+      }
+    }
+  }
+
+  return {
+    editor: editors.join(', '),
+    translator: translators.join(', '),
+  };
+}
+
+function readCaseInsensitiveMeta(meta, keys) {
+  for (const k of keys) {
+    if (meta[k] !== undefined && String(meta[k]).trim()) {
+      return String(meta[k]).trim();
+    }
+  }
+  const lowerSet = new Set(keys.map((k) => k.toLowerCase()));
+  for (const [k, v] of Object.entries(meta)) {
+    if (lowerSet.has(k.toLowerCase()) && String(v ?? '').trim()) {
+      return String(v).trim();
+    }
+  }
+  return '';
+}
+
+function withSingleMetaField(extraMetaStr, canonicalKey, legacyKeys, rawValue) {
+  const next = { ...parseExtraMeta(extraMetaStr) };
+  const lowerSet = new Set([canonicalKey, ...legacyKeys].map((k) => k.toLowerCase()));
+  for (const k of Object.keys(next)) {
+    if (lowerSet.has(k.toLowerCase())) {
+      delete next[k];
+    }
+  }
+  const clean = String(rawValue ?? '').trim();
+  if (clean) {
+    next[canonicalKey] = clean;
+  }
+  return serializeExtraMeta(next);
+}
+
+export function getBookEditor(book) {
+  const meta = parseExtraMeta(book?.extra_meta);
+  return readCaseInsensitiveMeta(meta, ['editor', 'editors']);
+}
+
+export function withBookEditor(extraMetaStr, rawEditor) {
+  return withSingleMetaField(extraMetaStr, 'editor', ['editors'], rawEditor);
+}
+
+export function getBookTranslator(book) {
+  const meta = parseExtraMeta(book?.extra_meta);
+  return readCaseInsensitiveMeta(meta, ['translator', 'translators']);
+}
+
+export function withBookTranslator(extraMetaStr, rawTranslator) {
+  return withSingleMetaField(extraMetaStr, 'translator', ['translators'], rawTranslator);
+}
+
+export function getBookPrimaryCreator(book) {
+  const author = String(book?.author ?? '').trim();
+  if (author) return author;
+  const editor = getBookEditor(book);
+  if (editor) return `${editor} (Ed.)`;
+  return '';
+}
+
 export function parseSeriesOrder(numStr) {
   const s = String(numStr ?? '').trim();
   if (!s) return Number.POSITIVE_INFINITY;
@@ -500,7 +735,8 @@ export function buildShareListMessage(
 }
 
 export function buildWishlistLinks(book) {
-  const titleAuthor = `${book?.title ?? ''} ${book?.author ?? ''}`.trim();
+  const creator = String(book?.author ?? '').trim() || getBookEditor(book);
+  const titleAuthor = `${book?.title ?? ''} ${creator}`.trim();
   const queryText = titleAuthor || normalizeIsbn(book?.isbn);
   const encoded = encodeURIComponent(queryText);
 

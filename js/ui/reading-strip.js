@@ -1,5 +1,5 @@
 import { getReadingBooks, setBookStatus, setSelectedBook, updateBook } from '../state.js';
-import { escHtml } from '../utils.js';
+import { escHtml, getBookPrimaryCreator } from '../utils.js';
 import { attachCoverErrorHandlers, renderCover } from './cover.js';
 import { iconBookOpen, iconCheckCircle } from './icons.js';
 
@@ -49,7 +49,7 @@ export function renderReadingStrip() {
                 title="${escHtml(book.title)}"
                 style="text-align:left;"
               >${escHtml(book.title)}</button>
-              <div class="reading-card-author">${escHtml(book.author || 'Unknown author')}</div>
+              <div class="reading-card-author">${escHtml(getBookPrimaryCreator(book) || 'Unknown author')}</div>
               <div class="reading-card-actions">
                 <input
                   type="text"

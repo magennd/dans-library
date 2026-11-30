@@ -10,7 +10,7 @@ import {
 } from '../state.js';
 import { getSyncState } from '../sync.js';
 import { escHtml } from '../utils.js';
-import { iconBrush, iconLock, iconPin, iconPlus, iconSettings, iconSliders, iconTag } from './icons.js';
+import { iconBrush, iconPin, iconPlus, iconSettings, iconSliders, iconTag } from './icons.js';
 
 const STATUS_ITEMS = [
   { key: 'all', label: 'All Books', dot: '#b4b2aa' },
@@ -197,10 +197,9 @@ export function renderSidebar(callbacks = {}) {
         let rightText = 'Local Only';
         let icon = iconSettings(14);
 
-        if (sync.status === 'locked') {
+        if (sync.status === 'migrate') {
           dotColor = 'var(--status-wishlist)';
-          rightText = sync.pendingCount ? `Locked (${sync.pendingCount})` : 'Locked';
-          icon = iconLock(13);
+          rightText = sync.pendingCount ? `Upgrade (${sync.pendingCount})` : 'Upgrade Sync';
         } else if (sync.status === 'syncing') {
           dotColor = 'var(--status-reading)';
           rightText = 'Syncing…';

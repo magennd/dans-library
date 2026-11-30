@@ -7,6 +7,8 @@ import {
   setBookLanguage,
   setBookSeries,
   setBookStatus,
+  setBookEditor,
+  setBookTranslator,
   setFilter,
   setSelectedBook,
   state,
@@ -21,9 +23,11 @@ import {
   buildWishlistLinks,
   escHtml,
   formatFuzzyDate,
+  getBookEditor,
   getBookLanguage,
   getBookRating,
   getBookSeries,
+  getBookTranslator,
   getLanguageLabel,
   parseExtraMeta,
   parseFuzzyDate,
@@ -192,8 +196,20 @@ export function renderDrawer() {
   const allTags = getAllTagsWithCounts();
   const attachedSet = new Set(attachedTags.map((t) => t.id));
   const extraObj = parseExtraMeta(book.extra_meta);
-  const RESERVED_META_KEYS = new Set(['rating', 'series', 'series_index', 'language']);
-  const extraEntries = Object.entries(extraObj).filter(([k]) => !RESERVED_META_KEYS.has(k));
+  const RESERVED_META_KEYS = new Set([
+    'rating',
+    'series',
+    'series_index',
+    'language',
+    'editor',
+    'translator',
+  ]);
+  const ROLE_META_KEYS_LOWER = new Set(['editor', 'editors', 'translator', 'translators']);
+  const isReservedMetaKey = (k) =>
+    RESERVED_META_KEYS.has(k) || ROLE_META_KEYS_LOWER.has(String(k).trim().toLowerCase());
+  const extraEntries = Object.entries(extraObj).filter(([k]) => !isReservedMetaKey(k));
+  const bookEditor = getBookEditor(book);
+  const bookTranslator = getBookTranslator(book);
   const rating = getBookRating(book);
   const series = getBookSeries(book);
   const bookLang = getBookLanguage(book);
@@ -466,6 +482,14 @@ export function renderDrawer() {
                   }
                 </select>
               </div>
+              <div class="field-group">
+                <label for="drawer-editor">Editor</label>
+                <input id="drawer-editor" type="text" value="${escHtml(bookEditor)}" placeholder="e.g. Helen Gardner">
+              </div>
+              <div class="field-group">
+                <label for="drawer-translator">Translator</label>
+                <input id="drawer-translator" type="text" value="${escHtml(bookTranslator)}" placeholder="e.g. Anthea Bell">
+              </div>
               <div class="field-group field-group--full">
                 <label for="drawer-cover">Cover Image URL</label>
                 <input id="drawer-cover" type="url" data-core-field="cover_url" value="${escHtml(book.cover_url || '')}" placeholder="https://…">
@@ -495,7 +519,7 @@ export function renderDrawer() {
                   .join('')}
 
                 <div class="extra-meta-row" style="margin-top:4px;">
-                  <input type="text" id="new-extra-key" placeholder="Field (e.g. Translator)">
+                  <input type="text" id="new-extra-key" placeholder="Field (e.g. Illustrator)">
                   <input type="text" id="new-extra-val" placeholder="Value">
                   <button type="button" class="btn btn-secondary btn-sm" id="add-extra-btn">+ Add</button>
                 </div>
@@ -704,6 +728,26 @@ export function renderDrawer() {
     flashSaved();
   });
 
+  [
+    ['#drawer-editor', setBookEditor, getBookEditor],
+    ['#drawer-translator', setBookTranslator, getBookTranslator],
+  ].forEach(([sel, setter, getter]) => {
+    const input = mount.querySelector(sel);
+    if (!input) return;
+    input.addEventListener('blur', async () => {
+      const val = input.value.trim();
+      if (val === getter(book)) return;
+      await setter(book.id, val);
+      flashSaved();
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        input.blur();
+      }
+    });
+  });
+
   mount.querySelectorAll('[data-core-field]').forEach((input) => {
     const field = input.dataset.coreField;
     const eventName = input.type === 'date' ? 'change' : 'blur';
@@ -771,7 +815,7 @@ export function renderDrawer() {
     const commitExtraEdit = async () => {
       const newKey = keyInput.value.trim();
       const newVal = valInput.value;
-      if (!newKey || RESERVED_META_KEYS.has(newKey)) {
+      if (!newKey || isReservedMetaKey(newKey)) {
         keyInput.value = origKey;
         return;
       }
@@ -798,7 +842,7 @@ export function renderDrawer() {
     const vEl = mount.querySelector('#new-extra-val');
     const k = kEl?.value.trim();
     const v = vEl?.value ?? '';
-    if (!k || RESERVED_META_KEYS.has(k)) return;
+    if (!k || isReservedMetaKey(k)) return;
     const next = { ...parseExtraMeta(book.extra_meta), [k]: v };
     await updateBook(book.id, { extra_meta: serializeExtraMeta(next) });
   };

@@ -1,10 +1,11 @@
 import {
-  clearVault,
+  clearCredentials,
+  decryptLegacyVault,
   getHostLabel,
-  hasVault,
+  hasLegacyVault,
+  loadCredentials,
   normalizeTursoUrl,
-  saveVault,
-  unlockVault,
+  saveCredentials,
 } from './crypto.js';
 import * as db from './db.js';
 import { reloadFromDB } from './state.js';
@@ -92,7 +93,7 @@ let bgTimer = null;
 const syncListeners = new Set();
 
 const syncState = {
-  status: 'local', // 'local' | 'locked' | 'idle' | 'syncing' | 'error'
+  status: 'local', // 'local' | 'migrate' | 'idle' | 'syncing' | 'error'
   lastSyncedAt: null,
   pendingCount: 0,
   error: null,
@@ -379,9 +380,27 @@ export async function initSync() {
   const lastSyncedAt = (await db.getMeta('last_synced_at').catch(() => null)) || null;
   const pendingCount = await db.getSyncQueueCount().catch(() => 0);
 
-  if (!hasVault()) {
+  const saved = loadCredentials();
+  if (saved) {
+    sessionCreds = saved;
     notifySync({
-      status: 'local',
+      status: 'idle',
+      lastSyncedAt,
+      pendingCount,
+      error: null,
+      host: getHostLabel(saved.url),
+    });
+    if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+      syncNow().catch(() => {
+        // Error state is published to syncState
+      });
+    }
+    return;
+  }
+
+  if (hasLegacyVault()) {
+    notifySync({
+      status: 'migrate',
       lastSyncedAt,
       pendingCount,
       error: null,
@@ -391,11 +410,11 @@ export async function initSync() {
   }
 
   notifySync({
-    status: sessionCreds ? 'idle' : 'locked',
+    status: 'local',
     lastSyncedAt,
     pendingCount,
     error: null,
-    host: sessionCreds ? getHostLabel(sessionCreds.url) : '',
+    host: '',
   });
 }
 
@@ -406,12 +425,12 @@ export async function testTursoConnection({ url, token }) {
   return { host: getHostLabel(cleanUrl) };
 }
 
-export async function connectAndSaveVault({ url, token }, passphrase) {
+export async function connectAndSaveCredentials({ url, token }) {
   const cleanUrl = normalizeTursoUrl(url);
   const creds = { url: cleanUrl, token: String(token ?? '').trim() };
 
   await ensureRemoteSchema(creds);
-  await saveVault(creds, passphrase);
+  saveCredentials(creds);
 
   sessionCreds = creds;
   schemaVerifiedForUrl = cleanUrl;
@@ -425,33 +444,16 @@ export async function connectAndSaveVault({ url, token }, passphrase) {
   await syncNow();
 }
 
-export async function unlockAndSync(passphrase) {
-  const creds = await unlockVault(passphrase);
-  sessionCreds = creds;
-  notifySync({
-    status: 'idle',
-    host: getHostLabel(creds.url),
-    error: null,
-  });
-  await syncNow();
+export async function migrateLegacyVault(passphrase) {
+  const creds = await decryptLegacyVault(passphrase);
+  await connectAndSaveCredentials(creds);
 }
 
-export function lockSync() {
+export async function disconnectCloudSync() {
   sessionCreds = null;
   schemaVerifiedForUrl = null;
   clearTimeout(bgTimer);
-  notifySync({
-    status: hasVault() ? 'locked' : 'local',
-    host: '',
-    error: null,
-  });
-}
-
-export async function forgetVault() {
-  sessionCreds = null;
-  schemaVerifiedForUrl = null;
-  clearTimeout(bgTimer);
-  clearVault();
+  clearCredentials();
   await db.setMeta('last_synced_at', null);
   await db.clearSyncQueue();
   notifySync({
