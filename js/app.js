@@ -193,9 +193,22 @@ function wireControls() {
   });
 
   const searchInput = document.getElementById('search-input');
+  let searchBlurTimer = null;
   const applySearch = debounce((val) => {
     setFilter({ search: val });
   }, 80);
+
+  searchInput?.addEventListener('focus', () => {
+    clearTimeout(searchBlurTimer);
+    renderReadingStrip();
+  });
+
+  searchInput?.addEventListener('blur', () => {
+    clearTimeout(searchBlurTimer);
+    searchBlurTimer = setTimeout(() => {
+      renderReadingStrip();
+    }, 120);
+  });
 
   searchInput?.addEventListener('input', (e) => {
     const clearBtn = document.getElementById('search-clear-btn');

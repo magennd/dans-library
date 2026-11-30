@@ -3,7 +3,7 @@
 A lightweight, single-user, offline-first Progressive Web App (PWA) for cataloging a personal book library and managing a reading list across desktop browsers and iPhone Safari Home Screen installations—with zero build tools, zero frameworks, and **£0/month** hosting.
 
 - **Live App:** https://magennd.github.io/dans-library/
-- **Current Version:** `v0.5.7` *(shown in the **Settings** footer so you can confirm your iPhone/browser has the latest update)*
+- **Current Version:** `v0.5.8` *(shown in the **Settings** footer so you can confirm your iPhone/browser has the latest update)*
 
 ---
 
@@ -61,7 +61,7 @@ A lightweight, single-user, offline-first Progressive Web App (PWA) for catalogi
 | `Esc` | Close active modal/drawer, clear search, or exit Paint Mode |
 
 ### 4. Installing on iPhone (PWA)
-Open the live URL in **Safari** → tap **Share** → **Add to Home Screen**. Check the footer inside **Settings** to confirm the app has updated to the latest version (`v0.5.7`).
+Open the live URL in **Safari** → tap **Share** → **Add to Home Screen**. Check the footer inside **Settings** to confirm the app has updated to the latest version (`v0.5.8`).
 
 ---
 
@@ -158,6 +158,7 @@ This repository is designed to be safe to host publicly: **never commit Turso da
 
 ## Version History & Changelog
 
+- **v0.5.8** — Styled the mobile bottom `Scan ISBN` / `+ Add Title` bar as a floating pill dock tucked cleanly inside the curved iPhone screen, and automatically hid the Currently Reading carousel while the search bar is focused or active.
 - **v0.5.7** — Highest-resolution cover selection across Open Library (`-L`), Google Books (`fife=w800-h1200`), Apple Books (`1200×1200`), and Goodreads; verified legacy Amazon ISBN-10 cover fallback (`1×1` placeholder filtering); pixel dimension readouts in the Cover Chooser.
 - **v0.5.6** — Fixed mobile modal form flex scrolling and iOS safe-area sizing so long book entry forms scroll smoothly with the **Save Book** footer pinned in view.
 - **v0.5.5** — Multi-source ISBN metadata lookup (Open Library `/isbn/{isbn}.json`, Apple Books JSONP, Crossref, optional Google Books API key + `429` notices); strict ISBN-first & language-aware cover search with explicit click to widen to Title + Author; dedicated `Editor` & `Translator` fields; passphrase-free Turso sync (with one-time upgrade for existing encrypted vaults).

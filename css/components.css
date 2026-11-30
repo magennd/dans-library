@@ -1517,7 +1517,7 @@
 
 @media (max-width: 899px) {
   .undo-toast {
-    bottom: calc(78px + env(safe-area-inset-bottom));
+    bottom: calc(74px + max(10px, calc(env(safe-area-inset-bottom) - 16px)));
   }
 }
 

@@ -1,4 +1,4 @@
-import { getReadingBooks, setBookStatus, setSelectedBook, updateBook } from '../state.js';
+import { getReadingBooks, setBookStatus, setSelectedBook, state, updateBook } from '../state.js';
 import { escHtml, getBookPrimaryCreator } from '../utils.js';
 import { attachCoverErrorHandlers, renderCover } from './cover.js';
 import { iconBookOpen, iconCheckCircle } from './icons.js';
@@ -6,6 +6,16 @@ import { iconBookOpen, iconCheckCircle } from './icons.js';
 export function renderReadingStrip() {
   const mount = document.getElementById('reading-strip-mount');
   if (!mount) return;
+
+  const searchInput = document.getElementById('search-input');
+  const isSearchActive =
+    Boolean(state.filter.search && state.filter.search.trim()) ||
+    Boolean(searchInput && document.activeElement === searchInput);
+  if (isSearchActive) {
+    mount.innerHTML = '';
+    mount.hidden = true;
+    return;
+  }
 
   // Preserve active notebook_ref input focus & draft if user is currently typing
   const activeEl = document.activeElement;
