@@ -214,7 +214,10 @@ export function renderCoverPicker() {
                   ${isBestMatch ? '<span class="cover-best-badge">Best match</span>' : ''}
                 </div>
                 <div class="cover-option-meta">
-                  <span class="mono" style="font-size:11px;color:var(--text-primary);">${escHtml(c.year ? String(c.year) : c.source)}</span>
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                    <span class="mono" style="font-size:11px;color:var(--text-primary);">${escHtml(c.year ? String(c.year) : c.source)}</span>
+                    <span class="mono cover-res-label" style="font-size:10px;color:var(--text-muted);">${c.width && c.height ? `${c.width}×${c.height}` : ''}</span>
+                  </div>
                   <span style="font-size:11px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
                     ${escHtml(metaParts.join(' · '))}
                   </span>
@@ -348,38 +351,53 @@ export function renderCoverPicker() {
     runBroadCoverSearch(book);
   });
 
-  mount.querySelectorAll('.cover-option-card img').forEach((img) => {
-    img.addEventListener('error', () => {
-      img.closest('.cover-option-card')?.remove();
-      const grid = mount.querySelector('#cover-picker-grid');
-      if (grid && grid.children.length === 0) {
-        const resultsEl = mount.querySelector('#cover-picker-results');
-        if (resultsEl) {
-          resultsEl.innerHTML =
-            pickerState.phase === 'isbn'
-              ? `
-                <div class="slice-notice">
-                  <p style="color:var(--text-secondary);">
-                    No covers matched ISBN <span class="mono">${escHtml(pickerState.query)}</span>. Confirm below to widen the search to title &amp; author, or paste an image URL.
-                  </p>
-                </div>
-              `
-              : `
-                <div class="slice-notice">
-                  <p style="color:var(--text-secondary);">
-                    Returned cover URLs could not be loaded. Try another search term or Search Google Images ↗ below.
-                  </p>
-                </div>
-              `;
-        }
-        if (pickerState.phase === 'isbn') {
-          const widenLabel = mount.querySelector('#cover-widen-label');
-          const widenBtn = mount.querySelector('#cover-widen-search-btn');
-          if (widenLabel) widenLabel.textContent = 'Nothing found for this ISBN.';
-          if (widenBtn) widenBtn.textContent = 'Search by Title & Author';
-        }
+  const handleBrokenCard = (img) => {
+    img.closest('.cover-option-card')?.remove();
+    const grid = mount.querySelector('#cover-picker-grid');
+    if (grid && grid.children.length === 0) {
+      const resultsEl = mount.querySelector('#cover-picker-results');
+      if (resultsEl) {
+        resultsEl.innerHTML =
+          pickerState.phase === 'isbn'
+            ? `
+              <div class="slice-notice">
+                <p style="color:var(--text-secondary);">
+                  No covers matched ISBN <span class="mono">${escHtml(pickerState.query)}</span>. Confirm below to widen the search to title &amp; author, or paste an image URL.
+                </p>
+              </div>
+            `
+            : `
+              <div class="slice-notice">
+                <p style="color:var(--text-secondary);">
+                  Returned cover URLs could not be loaded. Try another search term or Search Google Images ↗ below.
+                </p>
+              </div>
+            `;
       }
-    });
+      if (pickerState.phase === 'isbn') {
+        const widenLabel = mount.querySelector('#cover-widen-label');
+        const widenBtn = mount.querySelector('#cover-widen-search-btn');
+        if (widenLabel) widenLabel.textContent = 'Nothing found for this ISBN.';
+        if (widenBtn) widenBtn.textContent = 'Search by Title & Author';
+      }
+    }
+  };
+
+  mount.querySelectorAll('.cover-option-card img').forEach((img) => {
+    const updateDims = () => {
+      if (!img.naturalWidth || !img.naturalHeight) return;
+      if (img.naturalWidth <= 10 || img.naturalHeight <= 10) {
+        handleBrokenCard(img);
+        return;
+      }
+      const resEl = img.closest('.cover-option-card')?.querySelector('.cover-res-label');
+      if (resEl) {
+        resEl.textContent = `${img.naturalWidth}×${img.naturalHeight}`;
+      }
+    };
+    if (img.complete) updateDims();
+    img.addEventListener('load', updateDims);
+    img.addEventListener('error', () => handleBrokenCard(img));
   });
 
   mount.querySelectorAll('[data-pick-cover-idx]').forEach((btn) => {
