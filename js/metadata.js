@@ -247,6 +247,10 @@ function measureImageUrl(url, timeoutMs = 5500) {
   });
 }
 
+function isGooglePlaceholderDims(url, width, height) {
+  return Boolean(url && String(url).includes('books.google.') && width === 575 && height === 750);
+}
+
 async function enrichCandidatesWithDimensions(candidates, timeoutMs = 4500) {
   if (!Array.isArray(candidates) || candidates.length === 0) return [];
   if (typeof Image !== 'function') return candidates;
@@ -262,9 +266,14 @@ async function enrichCandidatesWithDimensions(candidates, timeoutMs = 4500) {
   const measured = await Promise.all(
     candidates.map(async (c) => {
       if (!c?.url) return null;
-      if (c.width > 10 && c.height > 10) return c;
+      if (c.width > 10 && c.height > 10) {
+        return isGooglePlaceholderDims(c.url, c.width, c.height) ? null : c;
+      }
       const res = await measureOnce(c.url);
       if (res.ok) {
+        if (isGooglePlaceholderDims(c.url, res.width, res.height)) {
+          return null;
+        }
         return { ...c, width: res.width, height: res.height };
       }
       if (res.timedOut) {
@@ -376,14 +385,16 @@ export function scoreCoverCandidate(candidate, target = {}) {
   if (width > 0 && height > 0) {
     const area = width * height;
     if (width >= 600 || area >= 480000) {
-      score += 24;
+      score += 45;
       reasons.push('HD');
-    } else if (width >= 350 || area >= 180000) {
-      score += 14;
+    } else if (width >= 300 || area >= 140000) {
+      score += 24;
     } else if (width >= 200) {
-      score += 6;
+      score += 10;
     } else if (width < 150) {
-      score -= 12;
+      score -= 75;
+    } else {
+      score -= 25;
     }
     score += Math.min(8, Math.floor(area / 120000));
   }
@@ -597,15 +608,13 @@ async function resolveBestGoogleCover(item) {
       item.id
     )}?fife=w800-h1200&source=gbs_api`;
     const res = await measureImageUrl(fifeUrl, 3000);
-    if (res.ok && res.width >= 200 && res.height >= 250) {
+    if (
+      res.ok &&
+      res.width >= 200 &&
+      res.height >= 250 &&
+      !isGooglePlaceholderDims(fifeUrl, res.width, res.height)
+    ) {
       return { url: fifeUrl, width: res.width, height: res.height };
-    }
-  }
-  if (fallbackUrl && /[?&]zoom=(?:1|5)(?=&|$)/i.test(fallbackUrl) && typeof Image === 'function') {
-    const zoom0Url = fallbackUrl.replace(/([?&])zoom=(?:1|5)(?=&|$)/i, '$1zoom=0');
-    const res = await measureImageUrl(zoom0Url, 2500);
-    if (res.ok && res.width >= 200 && res.height >= 250) {
-      return { url: zoom0Url, width: res.width, height: res.height };
     }
   }
   return { url: fallbackUrl, width: 0, height: 0 };

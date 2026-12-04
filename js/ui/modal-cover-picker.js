@@ -385,7 +385,13 @@ export function renderCoverPicker() {
 
   mount.querySelectorAll('.cover-option-card img').forEach((img) => {
     const updateDims = () => {
-      if (img.naturalWidth <= 10 || img.naturalHeight <= 10) {
+      if (
+        img.naturalWidth <= 10 ||
+        img.naturalHeight <= 10 ||
+        ((img.src || '').includes('books.google.') &&
+          img.naturalWidth === 575 &&
+          img.naturalHeight === 750)
+      ) {
         handleBrokenCard(img);
         return;
       }
