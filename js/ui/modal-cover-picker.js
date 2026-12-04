@@ -168,7 +168,7 @@ export function renderCoverPicker() {
         ? `Searching by ISBN ${escHtml(pickerState.query)}…`
         : pickerState.phase === 'broad'
           ? 'Searching by title &amp; author…'
-          : 'Searching Open Library, Google Books &amp; Goodreads…';
+          : 'Searching Open Library, Apple Books &amp; Google Books…';
     bodyHtml = `
       <div class="slice-notice" style="text-align:center;">
         <p style="color:var(--text-secondary);">${loadingLabel}</p>
@@ -210,7 +210,7 @@ export function renderCoverPicker() {
                 data-pick-cover-idx="${idx}"
               >
                 <div class="cover-frame">
-                  <img class="cover-img" src="${escHtml(c.url)}" alt="${escHtml(c.label)}" loading="lazy">
+                  <img class="cover-img" src="${escHtml(c.url)}" alt="${escHtml(c.label)}" loading="lazy" referrerpolicy="no-referrer">
                   ${isBestMatch ? '<span class="cover-best-badge">Best match</span>' : ''}
                 </div>
                 <div class="cover-option-meta">
@@ -385,7 +385,6 @@ export function renderCoverPicker() {
 
   mount.querySelectorAll('.cover-option-card img').forEach((img) => {
     const updateDims = () => {
-      if (!img.naturalWidth || !img.naturalHeight) return;
       if (img.naturalWidth <= 10 || img.naturalHeight <= 10) {
         handleBrokenCard(img);
         return;

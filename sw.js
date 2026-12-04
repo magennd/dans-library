@@ -1,5 +1,5 @@
-const SHELL_CACHE = 'dans-library-shell-v17';
-const MEDIA_CACHE = 'dans-library-media-v1';
+const SHELL_CACHE = 'dans-library-shell-v18';
+const MEDIA_CACHE = 'dans-library-media-v2';
 
 const SHELL_ASSETS = [
   './',
@@ -64,7 +64,7 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-function isMediaOrFontOrigin(url) {
+function isCoverImageOrigin(url) {
   return (
     url.hostname.includes('covers.openlibrary.org') ||
     url.hostname.includes('books.google.') ||
@@ -72,6 +72,13 @@ function isMediaOrFontOrigin(url) {
     url.hostname.includes('ssl-images-amazon.com') ||
     url.hostname.includes('media-amazon.com') ||
     url.hostname.includes('mzstatic.com') ||
+    url.hostname.includes('pictures.abebooks.com') ||
+    url.hostname.includes('images-us.bookshop.org')
+  );
+}
+
+function isStaticCdnOrigin(url) {
+  return (
     url.hostname.includes('fonts.googleapis.com') ||
     url.hostname.includes('fonts.gstatic.com') ||
     url.hostname === 'cdn.jsdelivr.net' ||
@@ -101,13 +108,29 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  if (isMediaOrFontOrigin(url)) {
+  if (isCoverImageOrigin(url)) {
+    event.respondWith(
+      caches.open(MEDIA_CACHE).then((cache) =>
+        fetch(req)
+          .then((res) => {
+            if (res.ok || res.type === 'opaque') {
+              cache.put(req, res.clone());
+            }
+            return res;
+          })
+          .catch(() => cache.match(req))
+      )
+    );
+    return;
+  }
+
+  if (isStaticCdnOrigin(url)) {
     event.respondWith(
       caches.open(MEDIA_CACHE).then((cache) =>
         cache.match(req).then((cached) => {
           const networkFetch = fetch(req)
             .then((res) => {
-              if (res.ok || res.type === 'opaque') {
+              if (res.ok) {
                 cache.put(req, res.clone());
               }
               return res;

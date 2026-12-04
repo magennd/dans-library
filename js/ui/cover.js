@@ -51,6 +51,7 @@ export function renderCover(book, variant = 'card') {
         alt="${escHtml(book.title)} cover"
         loading="lazy"
         decoding="async"
+        referrerpolicy="no-referrer"
       >
       <template class="cover-fallback-tpl">${fallbackHtml}</template>
     </div>
