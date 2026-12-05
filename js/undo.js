@@ -1,3 +1,4 @@
+import { isUndoToastEnabled } from './prefs.js';
 import { escHtml } from './utils.js';
 
 let activeTimer = null;
@@ -12,6 +13,10 @@ export function dismissUndoToast() {
 }
 
 export function showUndoToast(message, undoFn) {
+  if (typeof undoFn === 'function' && !isUndoToastEnabled()) {
+    return;
+  }
+
   const mount = document.getElementById('toast-mount');
   if (!mount) return;
 

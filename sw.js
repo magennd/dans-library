@@ -1,4 +1,4 @@
-const SHELL_CACHE = 'dans-library-shell-v20';
+const SHELL_CACHE = 'dans-library-shell-v22';
 const MEDIA_CACHE = 'dans-library-media-v2';
 
 const SHELL_ASSETS = [
@@ -19,7 +19,9 @@ const SHELL_ASSETS = [
   './js/db.js',
   './js/importer.js',
   './js/metadata.js',
+  './js/prefs.js',
   './js/scanner.js',
+  './js/share-image.js',
   './js/state.js',
   './js/sync.js',
   './js/undo.js',

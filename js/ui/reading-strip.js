@@ -1,3 +1,4 @@
+import { isFieldVisible } from '../prefs.js';
 import { getReadingBooks, setBookStatus, setSelectedBook, state, updateBook } from '../state.js';
 import { escHtml, getBookPrimaryCreator } from '../utils.js';
 import { attachCoverErrorHandlers, renderCover } from './cover.js';
@@ -28,6 +29,8 @@ export function renderReadingStrip() {
     mount.hidden = true;
     return;
   }
+
+  const showNotebook = isFieldVisible('notebook_ref');
 
   mount.hidden = false;
   mount.innerHTML = `
@@ -61,14 +64,20 @@ export function renderReadingStrip() {
               >${escHtml(book.title)}</button>
               <div class="reading-card-author">${escHtml(getBookPrimaryCreator(book) || 'Unknown author')}</div>
               <div class="reading-card-actions">
-                <input
-                  type="text"
-                  class="notebook-inline-input"
-                  data-strip-notebook-book-id="${escHtml(book.id)}"
-                  value="${escHtml(book.notebook_ref || '')}"
-                  placeholder="NB ref, e.g. NB 2, p. 18"
-                  aria-label="Notebook reference for ${escHtml(book.title)}"
-                >
+                ${
+                  showNotebook
+                    ? `
+                      <input
+                        type="text"
+                        class="notebook-inline-input"
+                        data-strip-notebook-book-id="${escHtml(book.id)}"
+                        value="${escHtml(book.notebook_ref || '')}"
+                        placeholder="NB ref, e.g. NB 2, p. 18"
+                        aria-label="Notebook reference for ${escHtml(book.title)}"
+                      >
+                    `
+                    : ''
+                }
                 <button
                   type="button"
                   class="btn btn-secondary btn-sm"

@@ -1,6 +1,14 @@
 import { hasLegacyVault, hasSavedCredentials } from '../crypto.js';
 import * as db from '../db.js';
 import { getGoogleBooksApiKey, setGoogleBooksApiKey } from '../metadata.js';
+import {
+  BOOK_FIELD_DEFS,
+  isFieldVisible,
+  isUndoToastEnabled,
+  resetFieldVisibility,
+  setFieldVisible,
+  setShowUndoToast,
+} from '../prefs.js';
 import { state } from '../state.js';
 import {
   connectAndSaveCredentials,
@@ -10,6 +18,7 @@ import {
   syncNow,
   testTursoConnection,
 } from '../sync.js';
+import { dismissUndoToast } from '../undo.js';
 import { escHtml, todayISO, APP_VERSION } from '../utils.js';
 import { iconClose, iconCloud, iconLock } from './icons.js';
 import { openAddModal } from './modal-add.js';
@@ -289,6 +298,99 @@ function renderCloudSection(sync) {
   `;
 }
 
+function renderBehaviorSection() {
+  const undoEnabled = isUndoToastEnabled();
+  return `
+    <div class="settings-card">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <h3 class="font-display" style="font-size:1.05rem;">Interface &amp; Undo</h3>
+        <span class="mono" style="font-size:12px;color:var(--text-muted);">
+          ${undoEnabled ? 'Undo on' : 'Undo off'}
+        </span>
+      </div>
+      <label class="settings-toggle-row" for="settings-undo-toggle">
+        <div style="display:flex;flex-direction:column;gap:2px;min-width:0;">
+          <span style="font-size:14px;font-weight:500;color:var(--text-primary);">
+            Show undo dialogue after changes
+          </span>
+          <span style="font-size:12px;color:var(--text-secondary);">
+            Show a 4-second Undo pop-up after editing book details, statuses, ratings, or tags.
+          </span>
+        </div>
+        <span class="toggle-switch">
+          <input
+            type="checkbox"
+            id="settings-undo-toggle"
+            class="toggle-switch-input"
+            ${undoEnabled ? 'checked' : ''}
+          >
+          <span class="toggle-switch-track" aria-hidden="true"></span>
+        </span>
+      </label>
+    </div>
+  `;
+}
+
+function renderFieldsGroup(title, defs) {
+  return `
+    <div class="settings-fields-group">
+      <span class="micro-label">${escHtml(title)}</span>
+      <div class="settings-fields-grid">
+        ${defs
+          .map((f) => {
+            const checked = isFieldVisible(f.key);
+            return `
+              <label class="settings-field-toggle" for="settings-field-${escHtml(f.key)}">
+                <input
+                  type="checkbox"
+                  id="settings-field-${escHtml(f.key)}"
+                  data-toggle-field="${escHtml(f.key)}"
+                  ${checked ? 'checked' : ''}
+                >
+                <span>${escHtml(f.label)}</span>
+              </label>
+            `;
+          })
+          .join('')}
+      </div>
+    </div>
+  `;
+}
+
+function renderFieldsSection() {
+  const detailDefs = BOOK_FIELD_DEFS.filter((f) => f.group === 'details');
+  const metadataDefs = BOOK_FIELD_DEFS.filter((f) => f.group === 'metadata');
+  const totalCount = BOOK_FIELD_DEFS.length;
+  const visibleCount = BOOK_FIELD_DEFS.filter((f) => isFieldVisible(f.key)).length;
+  const allShown = visibleCount === totalCount;
+
+  return `
+    <div class="settings-card">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <h3 class="font-display" style="font-size:1.05rem;">Visible Book Fields</h3>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span class="mono" style="font-size:12px;color:var(--text-muted);">
+            ${visibleCount} / ${totalCount} shown
+          </span>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            id="settings-reset-fields-btn"
+            ${allShown ? 'disabled' : ''}
+          >
+            Show all
+          </button>
+        </div>
+      </div>
+      <p style="font-size:13px;color:var(--text-secondary);">
+        Toggle fields shown in book details, add forms, and library views. Hiding a field keeps its saved data intact.
+      </p>
+      ${renderFieldsGroup('Book Details', detailDefs)}
+      ${renderFieldsGroup('Publication & Metadata', metadataDefs)}
+    </div>
+  `;
+}
+
 function renderMetadataSection() {
   const hasSavedKey = Boolean(getGoogleBooksApiKey());
   return `
@@ -343,6 +445,11 @@ export function renderSettingsModal() {
     return;
   }
 
+  const prevScrollTop = mount.querySelector('.modal-body')?.scrollTop ?? 0;
+  const prevActive = document.activeElement;
+  const prevFocusId =
+    prevActive && mount.contains(prevActive) && prevActive.id ? prevActive.id : null;
+
   const sync = getSyncState();
 
   mount.innerHTML = `
@@ -357,6 +464,10 @@ export function renderSettingsModal() {
 
         <div class="modal-body">
           ${renderCloudSection(sync)}
+
+          ${renderBehaviorSection()}
+
+          ${renderFieldsSection()}
 
           ${renderMetadataSection()}
 
@@ -551,4 +662,33 @@ export function renderSettingsModal() {
     settingsUi.gbIsError = false;
     renderSettingsModal();
   });
+
+  mount.querySelector('#settings-undo-toggle')?.addEventListener('change', (e) => {
+    const enabled = Boolean(e.target.checked);
+    setShowUndoToast(enabled);
+    if (!enabled) {
+      dismissUndoToast();
+    }
+  });
+
+  mount.querySelectorAll('[data-toggle-field]').forEach((cb) => {
+    cb.addEventListener('change', () => {
+      setFieldVisible(cb.dataset.toggleField, cb.checked);
+    });
+  });
+
+  mount.querySelector('#settings-reset-fields-btn')?.addEventListener('click', () => {
+    resetFieldVisibility();
+  });
+
+  const modalBody = mount.querySelector('.modal-body');
+  if (modalBody && prevScrollTop > 0) {
+    modalBody.scrollTop = prevScrollTop;
+  }
+  if (
+    prevFocusId &&
+    (prevFocusId === 'settings-undo-toggle' || prevFocusId.startsWith('settings-field-'))
+  ) {
+    document.getElementById(prevFocusId)?.focus({ preventScroll: true });
+  }
 }

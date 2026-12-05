@@ -1,3 +1,4 @@
+import { subscribePrefs } from './prefs.js';
 import {
   clearFilters,
   exitPaintMode,
@@ -340,6 +341,12 @@ function wireControls() {
 async function boot() {
   setOnLocalMutation(() => scheduleBackgroundSync());
   subscribe(renderAll);
+  subscribePrefs(() => {
+    renderAll();
+    if (isSettingsModalOpen()) {
+      renderSettingsModal();
+    }
+  });
   subscribeSync(() => {
     renderTopBarIconsAndControls();
     renderSidebar({

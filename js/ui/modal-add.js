@@ -17,6 +17,7 @@ import {
   lookupBookByIsbn,
   searchBooksByTitle,
 } from '../metadata.js';
+import { isFieldVisible } from '../prefs.js';
 import {
   extractScannedIsbn,
   getSavedCameraId,
@@ -775,6 +776,20 @@ function renderSearchBody() {
 
 function renderManualBody() {
   const p = modalState.prefill || {};
+  const showEditor = isFieldVisible('editor');
+  const showTranslator = isFieldVisible('translator');
+  const showIsbn = isFieldVisible('isbn');
+  const showYear = isFieldVisible('edition_year');
+  const showPublisher = isFieldVisible('publisher');
+  const showLanguage = isFieldVisible('language');
+  const showShelf = isFieldVisible('shelf_location');
+  const showTags = isFieldVisible('tags');
+  const showNotebook = isFieldVisible('notebook_ref');
+  const showRecBy = isFieldVisible('recommended_by');
+  const showRecNotes = isFieldVisible('recommendation_notes');
+  const showCoverUrl = isFieldVisible('cover_url');
+  const showCustomFields = isFieldVisible('custom_fields');
+
   return `
     <form id="manual-add-form">
       <div class="modal-body">
@@ -806,15 +821,27 @@ function renderManualBody() {
             <input id="add-author" name="author" type="text" value="${escHtml(p.author || '')}" placeholder="Author name">
           </div>
 
-          <div class="field-group">
-            <label for="add-editor">Editor</label>
-            <input id="add-editor" name="editor" type="text" value="${escHtml(p.editor || '')}" placeholder="Editor (optional)">
-          </div>
+          ${
+            showEditor
+              ? `
+                <div class="field-group">
+                  <label for="add-editor">Editor</label>
+                  <input id="add-editor" name="editor" type="text" value="${escHtml(p.editor || '')}" placeholder="Editor (optional)">
+                </div>
+              `
+              : ''
+          }
 
-          <div class="field-group">
-            <label for="add-translator">Translator</label>
-            <input id="add-translator" name="translator" type="text" value="${escHtml(p.translator || '')}" placeholder="Translator (optional)">
-          </div>
+          ${
+            showTranslator
+              ? `
+                <div class="field-group">
+                  <label for="add-translator">Translator</label>
+                  <input id="add-translator" name="translator" type="text" value="${escHtml(p.translator || '')}" placeholder="Translator (optional)">
+                </div>
+              `
+              : ''
+          }
 
           <div class="field-group">
             <label for="add-status">Status</label>
@@ -827,70 +854,136 @@ function renderManualBody() {
             </select>
           </div>
 
-          <div class="field-group">
-            <label for="add-isbn">ISBN</label>
-            <input id="add-isbn" name="isbn" class="mono" type="text" value="${escHtml(p.isbn || '')}" placeholder="ISBN-13 or ISBN-10">
-          </div>
+          ${
+            showIsbn
+              ? `
+                <div class="field-group">
+                  <label for="add-isbn">ISBN</label>
+                  <input id="add-isbn" name="isbn" class="mono" type="text" value="${escHtml(p.isbn || '')}" placeholder="ISBN-13 or ISBN-10">
+                </div>
+              `
+              : ''
+          }
 
-          <div class="field-group">
-            <label for="add-year">Edition Year</label>
-            <input id="add-year" name="edition_year" class="mono" type="number" value="${p.edition_year ?? ''}" placeholder="e.g. 2020">
-          </div>
+          ${
+            showYear
+              ? `
+                <div class="field-group">
+                  <label for="add-year">Edition Year</label>
+                  <input id="add-year" name="edition_year" class="mono" type="number" value="${p.edition_year ?? ''}" placeholder="e.g. 2020">
+                </div>
+              `
+              : ''
+          }
 
-          <div class="field-group">
-            <label for="add-publisher">Publisher</label>
-            <input id="add-publisher" name="publisher" type="text" value="${escHtml(p.publisher || '')}" placeholder="Publisher">
-          </div>
+          ${
+            showPublisher
+              ? `
+                <div class="field-group">
+                  <label for="add-publisher">Publisher</label>
+                  <input id="add-publisher" name="publisher" type="text" value="${escHtml(p.publisher || '')}" placeholder="Publisher">
+                </div>
+              `
+              : ''
+          }
 
-          <div class="field-group">
-            <label for="add-language">Language</label>
-            <select id="add-language" name="language">
-              <option value="">— Unset —</option>
-              ${COMMON_LANGUAGES.map(
-                (lang) =>
-                  `<option value="${lang.code}" ${normalizeLanguageCode(p.language) === lang.code ? 'selected' : ''}>${escHtml(lang.label)}</option>`
-              ).join('')}
-            </select>
-          </div>
+          ${
+            showLanguage
+              ? `
+                <div class="field-group">
+                  <label for="add-language">Language</label>
+                  <select id="add-language" name="language">
+                    <option value="">— Unset —</option>
+                    ${COMMON_LANGUAGES.map(
+                      (lang) =>
+                        `<option value="${lang.code}" ${normalizeLanguageCode(p.language) === lang.code ? 'selected' : ''}>${escHtml(lang.label)}</option>`
+                    ).join('')}
+                  </select>
+                </div>
+              `
+              : ''
+          }
 
-          <div class="field-group">
-            <label for="add-shelf">Shelf Location</label>
-            <input id="add-shelf" name="shelf_location" type="text" placeholder="e.g. Front Office - Top Shelf">
-          </div>
+          ${
+            showShelf
+              ? `
+                <div class="field-group">
+                  <label for="add-shelf">Shelf Location</label>
+                  <input id="add-shelf" name="shelf_location" type="text" placeholder="e.g. Front Office - Top Shelf">
+                </div>
+              `
+              : ''
+          }
 
-          <div class="field-group field-group--full">
-            <label for="add-tags">Tags (comma-separated)</label>
-            <input id="add-tags" name="tags" type="text" placeholder="e.g. fiction, philosophy, italian">
-          </div>
+          ${
+            showTags
+              ? `
+                <div class="field-group field-group--full">
+                  <label for="add-tags">Tags (comma-separated)</label>
+                  <input id="add-tags" name="tags" type="text" placeholder="e.g. fiction, philosophy, italian">
+                </div>
+              `
+              : ''
+          }
 
-          <div class="field-group">
-            <label for="add-notebook">Notebook Ref</label>
-            <input id="add-notebook" name="notebook_ref" class="mono" type="text" placeholder="NB 2, p. 14">
-          </div>
+          ${
+            showNotebook
+              ? `
+                <div class="field-group">
+                  <label for="add-notebook">Notebook Ref</label>
+                  <input id="add-notebook" name="notebook_ref" class="mono" type="text" placeholder="NB 2, p. 14">
+                </div>
+              `
+              : ''
+          }
 
-          <div class="field-group">
-            <label for="add-rec-by">Recommended By</label>
-            <input id="add-rec-by" name="recommended_by" type="text" placeholder="Person, podcast, article">
-          </div>
+          ${
+            showRecBy
+              ? `
+                <div class="field-group">
+                  <label for="add-rec-by">Recommended By</label>
+                  <input id="add-rec-by" name="recommended_by" type="text" placeholder="Person, podcast, article">
+                </div>
+              `
+              : ''
+          }
 
-          <div class="field-group field-group--full">
-            <label for="add-rec-notes">Recommendation Notes</label>
-            <textarea id="add-rec-notes" name="recommendation_notes" rows="2" style="font-style:italic;" placeholder="Why you want to read it…"></textarea>
-          </div>
+          ${
+            showRecNotes
+              ? `
+                <div class="field-group field-group--full">
+                  <label for="add-rec-notes">Recommendation Notes</label>
+                  <textarea id="add-rec-notes" name="recommendation_notes" rows="2" style="font-style:italic;" placeholder="Why you want to read it…"></textarea>
+                </div>
+              `
+              : ''
+          }
 
-          <div class="field-group field-group--full">
-            <label for="add-cover">Cover Image URL (auto-fetched if blank)</label>
-            <input id="add-cover" name="cover_url" type="url" value="${escHtml(p.cover_url || '')}" placeholder="https://… (leave blank to auto-fetch)">
-          </div>
+          ${
+            showCoverUrl
+              ? `
+                <div class="field-group field-group--full">
+                  <label for="add-cover">Cover Image URL (auto-fetched if blank)</label>
+                  <input id="add-cover" name="cover_url" type="url" value="${escHtml(p.cover_url || '')}" placeholder="https://… (leave blank to auto-fetch)">
+                </div>
+              `
+              : ''
+          }
         </div>
 
-        <div class="field-group">
-          <label>Custom Fields (optional)</label>
-          <div id="add-extra-rows" style="display:flex;flex-direction:column;gap:6px;"></div>
-          <div>
-            <button type="button" class="btn btn-secondary btn-sm" id="add-extra-row-btn">+ Add Custom Field</button>
-          </div>
-        </div>
+        ${
+          showCustomFields
+            ? `
+              <div class="field-group">
+                <label>Custom Fields (optional)</label>
+                <div id="add-extra-rows" style="display:flex;flex-direction:column;gap:6px;"></div>
+                <div>
+                  <button type="button" class="btn btn-secondary btn-sm" id="add-extra-row-btn">+ Add Custom Field</button>
+                </div>
+              </div>
+            `
+            : ''
+        }
       </div>
 
       <div class="modal-footer">
@@ -1592,13 +1685,16 @@ export function renderModal() {
       const title = String(fd.get('title') ?? '').trim();
       if (!title) return;
 
+      const getFieldVal = (name) =>
+        fd.has(name) ? fd.get(name) : (modalState.prefill?.[name] ?? '');
+
       const extraMeta = {};
-      const langVal = normalizeLanguageCode(fd.get('language'));
+      const langVal = normalizeLanguageCode(getFieldVal('language'));
       if (langVal) {
         extraMeta.language = langVal;
       }
-      const editorVal = String(fd.get('editor') ?? '').trim();
-      const translatorVal = String(fd.get('translator') ?? '').trim();
+      const editorVal = String(getFieldVal('editor') ?? '').trim();
+      const translatorVal = String(getFieldVal('translator') ?? '').trim();
       if (editorVal) extraMeta.editor = editorVal;
       if (translatorVal) extraMeta.translator = translatorVal;
       mount.querySelectorAll('#add-extra-rows .extra-meta-row').forEach((row) => {
@@ -1612,19 +1708,20 @@ export function renderModal() {
         .map((s) => s.trim())
         .filter(Boolean);
 
+      const coverUrlVal = getFieldVal('cover_url');
       const created = await createBook(
         {
           title,
           author: fd.get('author'),
           status: fd.get('status'),
-          isbn: fd.get('isbn'),
-          edition_year: fd.get('edition_year'),
-          publisher: fd.get('publisher'),
+          isbn: getFieldVal('isbn'),
+          edition_year: getFieldVal('edition_year'),
+          publisher: getFieldVal('publisher'),
           shelf_location: fd.get('shelf_location'),
           notebook_ref: fd.get('notebook_ref'),
           recommended_by: fd.get('recommended_by'),
           recommendation_notes: fd.get('recommendation_notes'),
-          cover_url: fd.get('cover_url'),
+          cover_url: coverUrlVal,
           extra_meta: extraMeta,
         },
         tagNames
@@ -1632,7 +1729,7 @@ export function renderModal() {
 
       closeModal();
 
-      if (!String(fd.get('cover_url') ?? '').trim()) {
+      if (!String(coverUrlVal ?? '').trim()) {
         fetchEditionCover(created, { isbnOnly: isValidIsbn(created.isbn) }).then((url) => {
           const latest = state.books.get(created.id);
           if (url && latest && !latest.cover_url) {

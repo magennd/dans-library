@@ -1,3 +1,4 @@
+import { isFieldVisible } from '../prefs.js';
 import {
   clearFilters,
   getPinnedTags,
@@ -40,8 +41,10 @@ export function renderSidebar(callbacks = {}) {
 
   const counts = getStatusCounts();
   const autolists = getResolvedAutolists();
-  const pinnedTags = getPinnedTags();
-  const shelves = getShelvesWithCounts();
+  const showTags = isFieldVisible('tags');
+  const showShelves = isFieldVisible('shelf_location');
+  const pinnedTags = showTags ? getPinnedTags() : [];
+  const shelves = showShelves ? getShelvesWithCounts() : [];
   const { status, tagId, shelf, series, autolistKey } = state.filter;
 
   const statusHtml = STATUS_ITEMS.map((item) => {
@@ -159,20 +162,32 @@ export function renderSidebar(callbacks = {}) {
         ${autolistsHtml}
       </section>
 
-      <section class="nav-section" aria-label="Pinned collections">
-        <div class="nav-section-header">
-          <span class="micro-label">Pinned Collections</span>
-          <span style="color:var(--text-muted);">${iconPin(12)}</span>
-        </div>
-        ${pinnedHtml}
-      </section>
+      ${
+        showTags
+          ? `
+            <section class="nav-section" aria-label="Pinned collections">
+              <div class="nav-section-header">
+                <span class="micro-label">Pinned Collections</span>
+                <span style="color:var(--text-muted);">${iconPin(12)}</span>
+              </div>
+              ${pinnedHtml}
+            </section>
+          `
+          : ''
+      }
 
-      <section class="nav-section" aria-label="Shelf locations">
-        <div class="nav-section-header">
-          <span class="micro-label">Shelves</span>
-        </div>
-        ${shelvesHtml}
-      </section>
+      ${
+        showShelves
+          ? `
+            <section class="nav-section" aria-label="Shelf locations">
+              <div class="nav-section-header">
+                <span class="micro-label">Shelves</span>
+              </div>
+              ${shelvesHtml}
+            </section>
+          `
+          : ''
+      }
     </div>
 
     <div class="sidebar-footer">

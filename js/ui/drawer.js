@@ -1,3 +1,4 @@
+import { isFieldVisible } from '../prefs.js';
 import {
   deleteBook,
   ensureTag,
@@ -52,6 +53,7 @@ import {
 } from './icons.js';
 import { openShareModal } from './modal-share.js';
 import { bindRatingHandlers, renderRatingControl } from './rating.js';
+import { filterQuickTags } from './tag-popover.js';
 
 const STATUS_OPTS = [
   { key: 'wishlist', label: 'Wishlist' },
@@ -65,6 +67,9 @@ let metadataOpen = false;
 let lastBookId = null;
 let drawerDateModesBookId = null;
 let drawerDateModes = { started_date: null, finished_date: null };
+let drawerTagQuery = '';
+let drawerTagActiveIndex = 0;
+let drawerTagHasNavigated = false;
 
 function renderFuzzyDateField({ field, label, value }) {
   const inputId = field === 'started_date' ? 'drawer-started' : 'drawer-finished';
@@ -180,6 +185,9 @@ export function renderDrawer() {
   if (bookId !== lastBookId) {
     metadataOpen = false;
     lastBookId = bookId;
+    drawerTagQuery = '';
+    drawerTagActiveIndex = 0;
+    drawerTagHasNavigated = false;
   }
   if (bookId !== drawerDateModesBookId) {
     drawerDateModesBookId = bookId;
@@ -193,8 +201,6 @@ export function renderDrawer() {
   }
 
   const attachedTags = getBookTags(book.id);
-  const allTags = getAllTagsWithCounts();
-  const attachedSet = new Set(attachedTags.map((t) => t.id));
   const extraObj = parseExtraMeta(book.extra_meta);
   const RESERVED_META_KEYS = new Set([
     'rating',
@@ -218,6 +224,36 @@ export function renderDrawer() {
     ? allSeries.find((s) => s.name.toLowerCase() === series.name.toLowerCase())
     : null;
   const wishlistLinks = book.status === 'wishlist' ? buildWishlistLinks(book) : [];
+
+  const showRating = isFieldVisible('rating');
+  const showSeries = isFieldVisible('series');
+  const showShelf = isFieldVisible('shelf_location');
+  const showNotebook = isFieldVisible('notebook_ref');
+  const showStarted = isFieldVisible('started_date');
+  const showFinished = isFieldVisible('finished_date');
+  const showRecBy = isFieldVisible('recommended_by');
+  const showRecNotes = isFieldVisible('recommendation_notes');
+  const showTags = isFieldVisible('tags');
+  const hasAnyDetailGridField =
+    showShelf || showNotebook || showStarted || showFinished || showRecBy || showRecNotes;
+
+  const showIsbn = isFieldVisible('isbn');
+  const showYear = isFieldVisible('edition_year');
+  const showPublisher = isFieldVisible('publisher');
+  const showLanguage = isFieldVisible('language');
+  const showEditor = isFieldVisible('editor');
+  const showTranslator = isFieldVisible('translator');
+  const showCoverUrl = isFieldVisible('cover_url');
+  const showCustomFields = isFieldVisible('custom_fields');
+  const hasAnyMetaGridField =
+    showIsbn ||
+    showYear ||
+    showPublisher ||
+    showLanguage ||
+    showEditor ||
+    showTranslator ||
+    showCoverUrl;
+  const hasAnyMetaPaneContent = hasAnyMetaGridField || showCustomFields;
 
   mount.innerHTML = `
     <div class="drawer-backdrop" id="drawer-backdrop">
@@ -291,52 +327,66 @@ export function renderDrawer() {
               </div>
             </div>
 
-            <div class="field-group">
-              <label>Rating</label>
-              ${renderRatingControl(book.id, rating)}
-            </div>
+            ${
+              showRating
+                ? `
+                  <div class="field-group">
+                    <label>Rating</label>
+                    ${renderRatingControl(book.id, rating)}
+                  </div>
+                `
+                : ''
+            }
 
-            <div class="field-group">
-              <div class="field-label-row">
-                <label for="drawer-series-name">Series</label>
-                ${
-                  series
-                    ? `
-                      <button
-                        type="button"
-                        class="series-pill-btn"
-                        data-drawer-filter-series="${escHtml(series.name)}"
-                        title="View all books in ${escHtml(series.name)}"
+            ${
+              showSeries
+                ? `
+                  <div class="field-group">
+                    <div class="field-label-row">
+                      <label for="drawer-series-name">Series</label>
+                      ${
+                        series
+                          ? `
+                            <button
+                              type="button"
+                              class="series-pill-btn"
+                              data-drawer-filter-series="${escHtml(series.name)}"
+                              title="View all books in ${escHtml(series.name)}"
+                            >
+                              ${iconLayers(12)}
+                              <span>${escHtml(series.name)}${series.number ? ` #${escHtml(series.number)}` : ''}</span>
+                              <span class="mono" style="opacity:0.75;">(${seriesEntry?.count ?? 1})</span>
+                            </button>
+                          `
+                          : ''
+                      }
+                    </div>
+                    <div class="series-input-row">
+                      <input
+                        id="drawer-series-name"
+                        type="text"
+                        list="drawer-series-suggestions"
+                        value="${escHtml(series?.name || '')}"
+                        placeholder="Series title (optional)"
                       >
-                        ${iconLayers(12)}
-                        <span>${escHtml(series.name)}${series.number ? ` #${escHtml(series.number)}` : ''}</span>
-                        <span class="mono" style="opacity:0.75;">(${seriesEntry?.count ?? 1})</span>
-                      </button>
-                    `
-                    : ''
-                }
-              </div>
-              <div class="series-input-row">
-                <input
-                  id="drawer-series-name"
-                  type="text"
-                  list="drawer-series-suggestions"
-                  value="${escHtml(series?.name || '')}"
-                  placeholder="Series title (optional)"
-                >
-                <input
-                  id="drawer-series-number"
-                  type="text"
-                  class="mono"
-                  value="${escHtml(series?.number || '')}"
-                  placeholder="#1"
-                  aria-label="Position in series"
-                >
-              </div>
-              <datalist id="drawer-series-suggestions">
-                ${allSeries.map((s) => `<option value="${escHtml(s.name)}"></option>`).join('')}
-              </datalist>
-            </div>
+                      <input
+                        id="drawer-series-number"
+                        type="text"
+                        inputmode="decimal"
+                        autocomplete="off"
+                        class="mono"
+                        value="${escHtml(series?.number || '')}"
+                        placeholder="#1"
+                        aria-label="Position in series"
+                      >
+                    </div>
+                    <datalist id="drawer-series-suggestions">
+                      ${allSeries.map((s) => `<option value="${escHtml(s.name)}"></option>`).join('')}
+                    </datalist>
+                  </div>
+                `
+                : ''
+            }
 
             ${
               book.status === 'wishlist'
@@ -365,78 +415,115 @@ export function renderDrawer() {
                 : ''
             }
 
-            <div class="field-grid">
-              <div class="field-group field-group--full">
-                <label for="drawer-shelf">Shelf Location</label>
-                <input id="drawer-shelf" type="text" data-core-field="shelf_location" value="${escHtml(book.shelf_location || '')}" placeholder="e.g. Front Office - Top Shelf">
-              </div>
-
-              <div class="field-group field-group--full">
-                <label for="drawer-notebook">Notebook Ref</label>
-                <input id="drawer-notebook" class="mono" type="text" data-core-field="notebook_ref" value="${escHtml(book.notebook_ref || '')}" placeholder="e.g. NB 2, pp. 14, 38">
-              </div>
-
-              ${renderFuzzyDateField({ field: 'started_date', label: 'Started', value: book.started_date || '' })}
-              ${renderFuzzyDateField({ field: 'finished_date', label: 'Finished', value: book.finished_date || '' })}
-
-              <div class="field-group field-group--full">
-                <label for="drawer-rec-by">Recommended By</label>
-                <input id="drawer-rec-by" type="text" data-core-field="recommended_by" value="${escHtml(book.recommended_by || '')}" placeholder="Person, podcast, or article">
-              </div>
-
-              <div class="field-group field-group--full">
-                <label for="drawer-rec-notes">Recommendation Notes</label>
-                <textarea id="drawer-rec-notes" rows="3" data-core-field="recommendation_notes" style="font-style:italic;" placeholder="Why this book is on your radar…">${escHtml(book.recommendation_notes || '')}</textarea>
-              </div>
-            </div>
-
-            <!-- Tags -->
-            <div class="field-group">
-              <label>Tags &amp; Collections</label>
-              <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:4px;">
-                ${
-                  attachedTags.length
-                    ? attachedTags
-                        .map(
-                          (tag) => `
-                          <span class="filter-chip" style="padding:3px 8px;">
-                            <span>#${escHtml(tag.name)}</span>
-                            <button
-                              type="button"
-                              data-drawer-pin="${escHtml(tag.id)}"
-                              title="${tag.is_pinned ? 'Unpin from sidebar' : 'Pin to sidebar'}"
-                              style="color:${tag.is_pinned ? 'var(--accent-primary)' : 'var(--text-muted)'};display:inline-flex;"
-                            >${iconPin(12)}</button>
-                            <button
-                              type="button"
-                              class="filter-chip-remove"
-                              data-drawer-untag="${escHtml(tag.id)}"
-                              aria-label="Remove tag ${escHtml(tag.name)}"
-                            >×</button>
-                          </span>
+            ${
+              hasAnyDetailGridField
+                ? `
+                  <div class="field-grid">
+                    ${
+                      showShelf
+                        ? `
+                          <div class="field-group field-group--full">
+                            <label for="drawer-shelf">Shelf Location</label>
+                            <input id="drawer-shelf" type="text" data-core-field="shelf_location" value="${escHtml(book.shelf_location || '')}" placeholder="e.g. Front Office - Top Shelf">
+                          </div>
                         `
-                        )
-                        .join('')
-                    : `<span style="font-size:13px;color:var(--text-muted);">No tags attached</span>`
-                }
-              </div>
-              <div style="display:flex;gap:6px;">
-                <input
-                  type="text"
-                  id="drawer-new-tag-input"
-                  list="drawer-tag-suggestions"
-                  placeholder="Add tag + Enter"
-                  style="flex:1;"
-                >
-                <datalist id="drawer-tag-suggestions">
-                  ${allTags
-                    .filter((t) => !attachedSet.has(t.id))
-                    .map((t) => `<option value="${escHtml(t.name)}"></option>`)
-                    .join('')}
-                </datalist>
-                <button type="button" class="btn btn-secondary btn-sm" id="drawer-add-tag-btn">Add</button>
-              </div>
-            </div>
+                        : ''
+                    }
+
+                    ${
+                      showNotebook
+                        ? `
+                          <div class="field-group field-group--full">
+                            <label for="drawer-notebook">Notebook Ref</label>
+                            <input id="drawer-notebook" class="mono" type="text" data-core-field="notebook_ref" value="${escHtml(book.notebook_ref || '')}" placeholder="e.g. NB 2, pp. 14, 38">
+                          </div>
+                        `
+                        : ''
+                    }
+
+                    ${showStarted ? renderFuzzyDateField({ field: 'started_date', label: 'Started', value: book.started_date || '' }) : ''}
+                    ${showFinished ? renderFuzzyDateField({ field: 'finished_date', label: 'Finished', value: book.finished_date || '' }) : ''}
+
+                    ${
+                      showRecBy
+                        ? `
+                          <div class="field-group field-group--full">
+                            <label for="drawer-rec-by">Recommended By</label>
+                            <input id="drawer-rec-by" type="text" data-core-field="recommended_by" value="${escHtml(book.recommended_by || '')}" placeholder="Person, podcast, or article">
+                          </div>
+                        `
+                        : ''
+                    }
+
+                    ${
+                      showRecNotes
+                        ? `
+                          <div class="field-group field-group--full">
+                            <label for="drawer-rec-notes">Recommendation Notes</label>
+                            <textarea id="drawer-rec-notes" rows="3" data-core-field="recommendation_notes" style="font-style:italic;" placeholder="Why this book is on your radar…">${escHtml(book.recommendation_notes || '')}</textarea>
+                          </div>
+                        `
+                        : ''
+                    }
+                  </div>
+                `
+                : ''
+            }
+
+            ${
+              showTags
+                ? `
+                  <!-- Tags -->
+                  <div class="field-group">
+                    <label for="drawer-new-tag-input">Tags &amp; Collections</label>
+                    <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:4px;">
+                      ${
+                        attachedTags.length
+                          ? attachedTags
+                              .map(
+                                (tag) => `
+                                <span class="filter-chip" style="padding:3px 8px;">
+                                  <span>#${escHtml(tag.name)}</span>
+                                  <button
+                                    type="button"
+                                    data-drawer-pin="${escHtml(tag.id)}"
+                                    title="${tag.is_pinned ? 'Unpin from sidebar' : 'Pin to sidebar'}"
+                                    style="color:${tag.is_pinned ? 'var(--accent-primary)' : 'var(--text-muted)'};display:inline-flex;"
+                                  >${iconPin(12)}</button>
+                                  <button
+                                    type="button"
+                                    class="filter-chip-remove"
+                                    data-drawer-untag="${escHtml(tag.id)}"
+                                    aria-label="Remove tag ${escHtml(tag.name)}"
+                                  >×</button>
+                                </span>
+                              `
+                              )
+                              .join('')
+                          : `<span style="font-size:13px;color:var(--text-muted);">No tags attached</span>`
+                      }
+                    </div>
+                    <div class="drawer-tag-search-wrap">
+                      <div style="display:flex;gap:6px;">
+                        <input
+                          type="text"
+                          id="drawer-new-tag-input"
+                          value="${escHtml(drawerTagQuery)}"
+                          placeholder="Search or add tag…"
+                          autocomplete="off"
+                          aria-autocomplete="list"
+                          aria-controls="drawer-tag-results"
+                          aria-expanded="false"
+                          style="flex:1;"
+                        >
+                        <button type="button" class="btn btn-secondary btn-sm" id="drawer-add-tag-btn">Add</button>
+                      </div>
+                      <div class="drawer-tag-results" id="drawer-tag-results" role="listbox" hidden></div>
+                    </div>
+                  </div>
+                `
+                : ''
+            }
 
             <div style="padding-top:10px;border-top:1px solid var(--border-subtle);display:flex;justify-content:flex-end;">
               <button type="button" class="btn btn-danger btn-sm" id="drawer-delete-book-btn">
@@ -454,77 +541,137 @@ export function renderDrawer() {
               </span>
             </div>
 
-            <div class="field-grid">
-              <div class="field-group">
-                <label for="drawer-isbn">ISBN</label>
-                <input id="drawer-isbn" class="mono" type="text" data-core-field="isbn" value="${escHtml(book.isbn || '')}" placeholder="978…">
-              </div>
-              <div class="field-group">
-                <label for="drawer-year">Edition Year</label>
-                <input id="drawer-year" class="mono" type="number" data-core-field="edition_year" value="${book.edition_year ?? ''}" placeholder="YYYY">
-              </div>
-              <div class="field-group">
-                <label for="drawer-publisher">Publisher</label>
-                <input id="drawer-publisher" type="text" data-core-field="publisher" value="${escHtml(book.publisher || '')}">
-              </div>
-              <div class="field-group">
-                <label for="drawer-language">Language</label>
-                <select id="drawer-language">
-                  <option value="">— Unset —</option>
-                  ${COMMON_LANGUAGES.map(
-                    (lang) =>
-                      `<option value="${lang.code}" ${bookLang === lang.code ? 'selected' : ''}>${escHtml(lang.label)}</option>`
-                  ).join('')}
-                  ${
-                    bookLang && !COMMON_LANGUAGES.some((l) => l.code === bookLang)
-                      ? `<option value="${escHtml(bookLang)}" selected>${escHtml(getLanguageLabel(bookLang))}</option>`
-                      : ''
-                  }
-                </select>
-              </div>
-              <div class="field-group">
-                <label for="drawer-editor">Editor</label>
-                <input id="drawer-editor" type="text" value="${escHtml(bookEditor)}" placeholder="e.g. Helen Gardner">
-              </div>
-              <div class="field-group">
-                <label for="drawer-translator">Translator</label>
-                <input id="drawer-translator" type="text" value="${escHtml(bookTranslator)}" placeholder="e.g. Anthea Bell">
-              </div>
-              <div class="field-group field-group--full">
-                <label for="drawer-cover">Cover Image URL</label>
-                <input id="drawer-cover" type="url" data-core-field="cover_url" value="${escHtml(book.cover_url || '')}" placeholder="https://…">
-              </div>
-            </div>
+            ${
+              hasAnyMetaGridField
+                ? `
+                  <div class="field-grid">
+                    ${
+                      showIsbn
+                        ? `
+                          <div class="field-group">
+                            <label for="drawer-isbn">ISBN</label>
+                            <input id="drawer-isbn" class="mono" type="text" data-core-field="isbn" value="${escHtml(book.isbn || '')}" placeholder="978…">
+                          </div>
+                        `
+                        : ''
+                    }
+                    ${
+                      showYear
+                        ? `
+                          <div class="field-group">
+                            <label for="drawer-year">Edition Year</label>
+                            <input id="drawer-year" class="mono" type="number" data-core-field="edition_year" value="${book.edition_year ?? ''}" placeholder="YYYY">
+                          </div>
+                        `
+                        : ''
+                    }
+                    ${
+                      showPublisher
+                        ? `
+                          <div class="field-group">
+                            <label for="drawer-publisher">Publisher</label>
+                            <input id="drawer-publisher" type="text" data-core-field="publisher" value="${escHtml(book.publisher || '')}">
+                          </div>
+                        `
+                        : ''
+                    }
+                    ${
+                      showLanguage
+                        ? `
+                          <div class="field-group">
+                            <label for="drawer-language">Language</label>
+                            <select id="drawer-language">
+                              <option value="">— Unset —</option>
+                              ${COMMON_LANGUAGES.map(
+                                (lang) =>
+                                  `<option value="${lang.code}" ${bookLang === lang.code ? 'selected' : ''}>${escHtml(lang.label)}</option>`
+                              ).join('')}
+                              ${
+                                bookLang && !COMMON_LANGUAGES.some((l) => l.code === bookLang)
+                                  ? `<option value="${escHtml(bookLang)}" selected>${escHtml(getLanguageLabel(bookLang))}</option>`
+                                  : ''
+                              }
+                            </select>
+                          </div>
+                        `
+                        : ''
+                    }
+                    ${
+                      showEditor
+                        ? `
+                          <div class="field-group">
+                            <label for="drawer-editor">Editor</label>
+                            <input id="drawer-editor" type="text" value="${escHtml(bookEditor)}" placeholder="e.g. Helen Gardner">
+                          </div>
+                        `
+                        : ''
+                    }
+                    ${
+                      showTranslator
+                        ? `
+                          <div class="field-group">
+                            <label for="drawer-translator">Translator</label>
+                            <input id="drawer-translator" type="text" value="${escHtml(bookTranslator)}" placeholder="e.g. Anthea Bell">
+                          </div>
+                        `
+                        : ''
+                    }
+                    ${
+                      showCoverUrl
+                        ? `
+                          <div class="field-group field-group--full">
+                            <label for="drawer-cover">Cover Image URL</label>
+                            <input id="drawer-cover" type="url" data-core-field="cover_url" value="${escHtml(book.cover_url || '')}" placeholder="https://…">
+                          </div>
+                        `
+                        : ''
+                    }
+                  </div>
+                `
+                : ''
+            }
 
-            <!-- Custom Fields (extra_meta) -->
-            <div class="field-group">
-              <label>Custom Fields</label>
-              <div style="display:flex;flex-direction:column;gap:6px;">
-                ${extraEntries
-                  .map(
-                    ([key, val], idx) => `
-                    <div class="extra-meta-row" data-extra-idx="${idx}">
-                      <input type="text" class="extra-key-input" data-extra-key="${escHtml(key)}" value="${escHtml(key)}" aria-label="Field name">
-                      <input type="text" class="extra-val-input" data-extra-for="${escHtml(key)}" value="${escHtml(val)}" aria-label="Field value">
-                      <button
-                        type="button"
-                        class="icon-btn"
-                        data-delete-extra="${escHtml(key)}"
-                        aria-label="Delete ${escHtml(key)} field"
-                        style="color:var(--accent-danger);"
-                      >×</button>
+            ${
+              showCustomFields
+                ? `
+                  <!-- Custom Fields (extra_meta) -->
+                  <div class="field-group">
+                    <label>Custom Fields</label>
+                    <div style="display:flex;flex-direction:column;gap:6px;">
+                      ${extraEntries
+                        .map(
+                          ([key, val], idx) => `
+                          <div class="extra-meta-row" data-extra-idx="${idx}">
+                            <input type="text" class="extra-key-input" data-extra-key="${escHtml(key)}" value="${escHtml(key)}" aria-label="Field name">
+                            <input type="text" class="extra-val-input" data-extra-for="${escHtml(key)}" value="${escHtml(val)}" aria-label="Field value">
+                            <button
+                              type="button"
+                              class="icon-btn"
+                              data-delete-extra="${escHtml(key)}"
+                              aria-label="Delete ${escHtml(key)} field"
+                              style="color:var(--accent-danger);"
+                            >×</button>
+                          </div>
+                        `
+                        )
+                        .join('')}
+
+                      <div class="extra-meta-row" style="margin-top:4px;">
+                        <input type="text" id="new-extra-key" placeholder="Field (e.g. Illustrator)">
+                        <input type="text" id="new-extra-val" placeholder="Value">
+                        <button type="button" class="btn btn-secondary btn-sm" id="add-extra-btn">+ Add</button>
+                      </div>
                     </div>
-                  `
-                  )
-                  .join('')}
+                  </div>
+                `
+                : ''
+            }
 
-                <div class="extra-meta-row" style="margin-top:4px;">
-                  <input type="text" id="new-extra-key" placeholder="Field (e.g. Illustrator)">
-                  <input type="text" id="new-extra-val" placeholder="Value">
-                  <button type="button" class="btn btn-secondary btn-sm" id="add-extra-btn">+ Add</button>
-                </div>
-              </div>
-            </div>
+            ${
+              !hasAnyMetaPaneContent
+                ? `<p style="font-size:13px;color:var(--text-muted);">All metadata fields are currently hidden in Settings.</p>`
+                : ''
+            }
           </div>
         </div>
       </aside>
@@ -764,23 +911,171 @@ export function renderDrawer() {
     });
   });
 
-  const attachTagFromInput = async () => {
-    const input = mount.querySelector('#drawer-new-tag-input');
-    const name = input?.value.trim();
+  const tagInput = mount.querySelector('#drawer-new-tag-input');
+  const tagResultsEl = mount.querySelector('#drawer-tag-results');
+
+  const pickExistingTag = async (tagId) => {
+    drawerTagQuery = '';
+    drawerTagActiveIndex = 0;
+    drawerTagHasNavigated = false;
+    if (tagInput) tagInput.value = '';
+    if (tagId && !(state.bookTags.get(book.id)?.has(tagId))) {
+      await toggleBookTag(book.id, tagId);
+    } else {
+      renderDrawerTagResults();
+    }
+    document.getElementById('drawer-new-tag-input')?.focus();
+  };
+
+  const createAndAttachTag = async (rawName) => {
+    const name = String(rawName ?? '').trim().replace(/^#+/, '');
     if (!name) return;
+    drawerTagQuery = '';
+    drawerTagActiveIndex = 0;
+    drawerTagHasNavigated = false;
+    if (tagInput) tagInput.value = '';
     const tag = await ensureTag(name);
     if (tag && !(state.bookTags.get(book.id)?.has(tag.id))) {
       await toggleBookTag(book.id, tag.id);
+    } else {
+      renderDrawerTagResults();
     }
+    document.getElementById('drawer-new-tag-input')?.focus();
   };
 
-  mount.querySelector('#drawer-add-tag-btn')?.addEventListener('click', attachTagFromInput);
-  mount.querySelector('#drawer-new-tag-input')?.addEventListener('keydown', (e) => {
+  function renderDrawerTagResults({ scrollActive = false } = {}) {
+    if (!tagResultsEl || !tagInput) return;
+    const { query, filtered, hasExactMatch } = filterQuickTags(
+      getAllTagsWithCounts(),
+      drawerTagQuery
+    );
+
+    if (!query) {
+      tagResultsEl.hidden = true;
+      tagResultsEl.innerHTML = '';
+      tagInput.setAttribute('aria-expanded', 'false');
+      return;
+    }
+
+    const showCreate = Boolean(query && !hasExactMatch);
+    const total = filtered.length + (showCreate ? 1 : 0);
+    drawerTagActiveIndex =
+      total === 0 ? 0 : Math.max(0, Math.min(drawerTagActiveIndex, total - 1));
+
+    const attachedIds = state.bookTags.get(book.id) || new Set();
+    let html = filtered
+      .map((tag, idx) => {
+        const isAttached = attachedIds.has(tag.id);
+        const isActive = idx === drawerTagActiveIndex;
+        return `
+          <button
+            type="button"
+            class="drawer-tag-result-item ${isActive ? 'is-active' : ''}"
+            role="option"
+            aria-selected="${isActive ? 'true' : 'false'}"
+            data-drawer-pick-tag="${escHtml(tag.id)}"
+          >
+            <span class="drawer-tag-result-name">#${escHtml(tag.name)}</span>
+            <span class="drawer-tag-result-meta ${isAttached ? 'is-attached' : ''}">
+              ${isAttached ? '✓ Added · ' : ''}${tag.count}
+            </span>
+          </button>
+        `;
+      })
+      .join('');
+
+    if (showCreate) {
+      const createIdx = filtered.length;
+      const isCreateActive = drawerTagActiveIndex === createIdx;
+      html += `
+        <button
+          type="button"
+          class="tag-popover-create ${isCreateActive ? 'is-active' : ''}"
+          role="option"
+          aria-selected="${isCreateActive ? 'true' : 'false'}"
+          data-drawer-create-tag="1"
+        >+ Create "#${escHtml(query)}"</button>
+      `;
+    }
+
+    tagResultsEl.innerHTML = html;
+    tagResultsEl.hidden = false;
+    tagInput.setAttribute('aria-expanded', 'true');
+
+    if (scrollActive) {
+      tagResultsEl.querySelector('.is-active')?.scrollIntoView?.({ block: 'nearest' });
+    }
+
+    tagResultsEl.querySelectorAll('[data-drawer-pick-tag]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        pickExistingTag(btn.dataset.drawerPickTag);
+      });
+    });
+
+    tagResultsEl.querySelector('[data-drawer-create-tag]')?.addEventListener('click', () => {
+      const { query: createName } = filterQuickTags(getAllTagsWithCounts(), drawerTagQuery);
+      createAndAttachTag(createName);
+    });
+  }
+
+  tagInput?.addEventListener('input', () => {
+    drawerTagQuery = tagInput.value;
+    drawerTagActiveIndex = 0;
+    drawerTagHasNavigated = false;
+    renderDrawerTagResults();
+  });
+
+  mount.querySelector('#drawer-add-tag-btn')?.addEventListener('click', () => {
+    createAndAttachTag(tagInput?.value || '');
+  });
+
+  tagInput?.addEventListener('keydown', async (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const { query, filtered, hasExactMatch } = filterQuickTags(
+        getAllTagsWithCounts(),
+        drawerTagQuery
+      );
+      const total = filtered.length + (query && !hasExactMatch ? 1 : 0);
+      if (!query || total === 0) return;
+      e.preventDefault();
+      drawerTagHasNavigated = true;
+      if (e.key === 'ArrowDown') {
+        drawerTagActiveIndex = (drawerTagActiveIndex + 1) % total;
+      } else {
+        drawerTagActiveIndex = (drawerTagActiveIndex - 1 + total) % total;
+      }
+      renderDrawerTagResults({ scrollActive: true });
+      return;
+    }
+
+    if (e.key === 'Escape') {
+      if (drawerTagQuery) {
+        e.preventDefault();
+        e.stopPropagation();
+        drawerTagQuery = '';
+        drawerTagActiveIndex = 0;
+        drawerTagHasNavigated = false;
+        tagInput.value = '';
+        renderDrawerTagResults();
+      }
+      return;
+    }
+
     if (e.key === 'Enter') {
       e.preventDefault();
-      attachTagFromInput();
+      const { query, filtered } = filterQuickTags(getAllTagsWithCounts(), drawerTagQuery);
+      if (!query) return;
+      if (drawerTagActiveIndex < filtered.length) {
+        await pickExistingTag(filtered[drawerTagActiveIndex].id);
+      } else {
+        await createAndAttachTag(query);
+      }
     }
   });
+
+  if (drawerTagQuery) {
+    renderDrawerTagResults();
+  }
 
   mount.querySelectorAll('[data-drawer-untag]').forEach((btn) => {
     btn.addEventListener('click', () => {

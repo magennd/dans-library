@@ -1,3 +1,4 @@
+import { isFieldVisible } from '../prefs.js';
 import {
   applyPaintToBook,
   clearFilters,
@@ -274,11 +275,17 @@ function renderActiveFilters(books, callbacks = {}) {
 }
 
 function renderGrid(books) {
+  const showYear = isFieldVisible('edition_year');
+  const showRating = isFieldVisible('rating');
+  const showSeries = isFieldVisible('series');
+  const showShelf = isFieldVisible('shelf_location');
+  const showTags = isFieldVisible('tags');
+
   return `
     <div class="book-grid">
       ${books
         .map((book) => {
-          const tags = getBookTags(book.id);
+          const tags = showTags ? getBookTags(book.id) : [];
           const isSelected = state.selectedBookId === book.id;
           return `
             <article
@@ -311,46 +318,54 @@ function renderGrid(books) {
                 </div>
 
                 ${(() => {
-                  const rating = getBookRating(book);
-                  const series = getBookSeries(book);
-                  if (!book.edition_year && !book.shelf_location && !rating && !series) return '';
+                  const rating = showRating ? getBookRating(book) : null;
+                  const series = showSeries ? getBookSeries(book) : null;
+                  const yearVal = showYear ? book.edition_year : null;
+                  const shelfVal = showShelf ? book.shelf_location : '';
+                  if (!yearVal && !shelfVal && !rating && !series) return '';
                   return `
                     <div class="book-meta-row">
-                      ${book.edition_year ? `<span class="year-badge">${escHtml(book.edition_year)}</span>` : ''}
+                      ${yearVal ? `<span class="year-badge">${escHtml(yearVal)}</span>` : ''}
                       ${renderRatingBadge(rating)}
                       ${
                         series
                           ? `<button type="button" class="series-badge" data-filter-series="${escHtml(series.name)}" title="Filter series: ${escHtml(series.name)}">${iconLayers(11)} <span>${escHtml(series.name)}${series.number ? ` #${escHtml(series.number)}` : ''}</span></button>`
                           : ''
                       }
-                      ${book.shelf_location ? `<span class="shelf-badge" title="${escHtml(book.shelf_location)}">${escHtml(book.shelf_location)}</span>` : ''}
+                      ${shelfVal ? `<span class="shelf-badge" title="${escHtml(shelfVal)}">${escHtml(shelfVal)}</span>` : ''}
                     </div>
                   `;
                 })()}
 
-                <div class="tag-row">
-                  ${tags
-                    .slice(0, 4)
-                    .map(
-                      (tag) => `
-                      <button
-                        type="button"
-                        class="tag-pill"
-                        data-filter-tag="${escHtml(tag.id)}"
-                        title="Filter by #${escHtml(tag.name)}"
-                      >#${escHtml(tag.name)}</button>
+                ${
+                  showTags
+                    ? `
+                      <div class="tag-row">
+                        ${tags
+                          .slice(0, 4)
+                          .map(
+                            (tag) => `
+                            <button
+                              type="button"
+                              class="tag-pill"
+                              data-filter-tag="${escHtml(tag.id)}"
+                              title="Filter by #${escHtml(tag.name)}"
+                            >#${escHtml(tag.name)}</button>
+                          `
+                          )
+                          .join('')}
+                        ${tags.length > 4 ? `<span class="mono" style="font-size:11px;color:var(--text-muted);">+${tags.length - 4}</span>` : ''}
+                        <button
+                          type="button"
+                          class="tag-add-mini"
+                          data-quick-tag="${escHtml(book.id)}"
+                          title="Quick tag (t)"
+                          aria-label="Edit tags for ${escHtml(book.title)}"
+                        >+</button>
+                      </div>
                     `
-                    )
-                    .join('')}
-                  ${tags.length > 4 ? `<span class="mono" style="font-size:11px;color:var(--text-muted);">+${tags.length - 4}</span>` : ''}
-                  <button
-                    type="button"
-                    class="tag-add-mini"
-                    data-quick-tag="${escHtml(book.id)}"
-                    title="Quick tag (t)"
-                    aria-label="Edit tags for ${escHtml(book.title)}"
-                  >+</button>
-                </div>
+                    : ''
+                }
               </div>
 
               <div class="status-bar" role="group" aria-label="Reading status">
@@ -366,23 +381,30 @@ function renderGrid(books) {
 }
 
 function renderTable(books) {
+  const showYear = isFieldVisible('edition_year');
+  const showRating = isFieldVisible('rating');
+  const showSeries = isFieldVisible('series');
+  const showShelf = isFieldVisible('shelf_location');
+  const showTags = isFieldVisible('tags');
+  const showNotebook = isFieldVisible('notebook_ref');
+
   return `
     <div class="book-table-wrap">
       <table class="book-table">
         <thead>
           <tr>
             <th>Title &amp; Author</th>
-            <th>Year</th>
-            <th>Shelf</th>
-            <th>Tags</th>
-            <th>Notebook</th>
+            ${showYear ? '<th>Year</th>' : ''}
+            ${showShelf ? '<th>Shelf</th>' : ''}
+            ${showTags ? '<th>Tags</th>' : ''}
+            ${showNotebook ? '<th>Notebook</th>' : ''}
             <th>Status</th>
           </tr>
         </thead>
         <tbody>
           ${books
             .map((book) => {
-              const tags = getBookTags(book.id);
+              const tags = showTags ? getBookTags(book.id) : [];
               const isSelected = state.selectedBookId === book.id;
               return `
                 <tr class="${isSelected ? 'is-selected' : ''}" data-book-card="${escHtml(book.id)}" tabindex="0">
@@ -400,41 +422,67 @@ function renderTable(books) {
                         >${escHtml(book.title)}</button>
                         <div style="font-size:13px;color:var(--text-secondary);display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                           <span>${escHtml(getBookPrimaryCreator(book) || 'Unknown author')}</span>
-                          ${renderRatingBadge(getBookRating(book))}
-                          ${(() => {
-                            const series = getBookSeries(book);
-                            return series
-                              ? `<button type="button" class="series-badge" data-filter-series="${escHtml(series.name)}">${iconLayers(11)} <span>${escHtml(series.name)}${series.number ? ` #${escHtml(series.number)}` : ''}</span></button>`
-                              : '';
-                          })()}
+                          ${showRating ? renderRatingBadge(getBookRating(book)) : ''}
+                          ${
+                            showSeries
+                              ? (() => {
+                                  const series = getBookSeries(book);
+                                  return series
+                                    ? `<button type="button" class="series-badge" data-filter-series="${escHtml(series.name)}">${iconLayers(11)} <span>${escHtml(series.name)}${series.number ? ` #${escHtml(series.number)}` : ''}</span></button>`
+                                    : '';
+                                })()
+                              : ''
+                          }
                         </div>
                       </div>
                     </div>
                   </td>
-                  <td class="mono" style="color:var(--text-secondary);">${book.edition_year ? escHtml(book.edition_year) : '—'}</td>
-                  <td>
-                    ${book.shelf_location ? `<span class="shelf-badge">${escHtml(book.shelf_location)}</span>` : '<span style="color:var(--text-muted);">—</span>'}
-                  </td>
-                  <td>
-                    <div style="display:flex;flex-wrap:wrap;gap:4px;align-items:center;">
-                      ${tags
-                        .slice(0, 3)
-                        .map(
-                          (tag) =>
-                            `<button type="button" class="tag-pill" data-filter-tag="${escHtml(tag.id)}">#${escHtml(tag.name)}</button>`
-                        )
-                        .join('')}
-                      <button
-                        type="button"
-                        class="tag-add-mini"
-                        data-quick-tag="${escHtml(book.id)}"
-                        aria-label="Edit tags for ${escHtml(book.title)}"
-                      >+</button>
-                    </div>
-                  </td>
-                  <td class="mono" style="font-size:12px;color:var(--text-secondary);">
-                    ${book.notebook_ref ? escHtml(book.notebook_ref) : '<span style="color:var(--text-muted);">—</span>'}
-                  </td>
+                  ${
+                    showYear
+                      ? `<td class="mono" style="color:var(--text-secondary);">${book.edition_year ? escHtml(book.edition_year) : '—'}</td>`
+                      : ''
+                  }
+                  ${
+                    showShelf
+                      ? `
+                        <td>
+                          ${book.shelf_location ? `<span class="shelf-badge">${escHtml(book.shelf_location)}</span>` : '<span style="color:var(--text-muted);">—</span>'}
+                        </td>
+                      `
+                      : ''
+                  }
+                  ${
+                    showTags
+                      ? `
+                        <td>
+                          <div style="display:flex;flex-wrap:wrap;gap:4px;align-items:center;">
+                            ${tags
+                              .slice(0, 3)
+                              .map(
+                                (tag) =>
+                                  `<button type="button" class="tag-pill" data-filter-tag="${escHtml(tag.id)}">#${escHtml(tag.name)}</button>`
+                              )
+                              .join('')}
+                            <button
+                              type="button"
+                              class="tag-add-mini"
+                              data-quick-tag="${escHtml(book.id)}"
+                              aria-label="Edit tags for ${escHtml(book.title)}"
+                            >+</button>
+                          </div>
+                        </td>
+                      `
+                      : ''
+                  }
+                  ${
+                    showNotebook
+                      ? `
+                        <td class="mono" style="font-size:12px;color:var(--text-secondary);">
+                          ${book.notebook_ref ? escHtml(book.notebook_ref) : '<span style="color:var(--text-muted);">—</span>'}
+                        </td>
+                      `
+                      : ''
+                  }
                   <td>
                     <div class="table-status-bar">
                       ${renderStatusButtons(book)}
